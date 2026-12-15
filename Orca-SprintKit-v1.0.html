@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Orca SprintKit · 迭代协作 SOP · v1.0</title>
+<style>
+:root{color-scheme:light;--ink:#192f3d;--dim:#435e70;--teal:#00695e;--wash:#e4f3ed;--line:#d8e2e7;--paper:#fff;--ground:#f6f8f9}
+*{box-sizing:border-box}
+body{background:var(--ground);color:var(--ink);font:16px/1.82 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;margin:0}
+.cap{background:#112d39;color:#fff}
+.cap>div{max-width:1180px;margin:auto;padding:22px 28px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.cap strong{font-size:18px;letter-spacing:.4px}
+.cap span{font-size:13px;color:#a9e5d8}
+button{font:inherit;font-size:13px;border:1px solid #a2b4bc;border-radius:7px;background:transparent;color:inherit;cursor:pointer;white-space:nowrap;padding:4px 13px}
+button:hover{background:#e1f1ea;color:#123e37}
+main{max-width:1180px;margin:auto;padding:28px;display:grid;grid-template-columns:186px minmax(0,1fr);gap:32px;align-items:start}
+aside{position:sticky;top:22px;max-height:calc(100vh - 38px);overflow:auto}
+nav{display:grid;gap:4px}
+nav a{border-radius:8px;padding:8px 12px;text-decoration:none;font-weight:500;font-size:14px;color:var(--dim)}
+nav a:hover{background:#e8eef0}
+nav a[aria-current=page]{background:var(--wash);color:var(--teal);font-weight:700}
+article{min-width:0;border:1px solid var(--line);border-radius:14px;padding:clamp(20px,4vw,52px);background:var(--paper);overflow-wrap:anywhere;margin:0 0 24px}
+article[hidden]{display:none}
+h1,h2{letter-spacing:-.02em;line-height:1.35;text-wrap:balance}
+h1{margin:0 0 18px;font-size:clamp(24px,3.1vw,34px)}
+h2{font-size:21px;margin:34px 0 14px;border-top:1px solid var(--line);padding-top:22px}
+p{margin:12px 0}
+a{color:var(--teal);text-underline-offset:3px}
+ol,ul{padding-left:1.55em}
+li{padding-left:3px;margin:8px 0}
+li::marker{color:var(--teal);font-weight:650}
+strong{font-weight:650}
+.scroll{overflow-x:auto;width:100%;border:1px solid var(--line);border-radius:9px;margin:12px 0 17px}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;line-height:1.7}
+th,td{padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+th{background:#edf4f5;color:#254b53;font-weight:650}
+td:first-child{font-weight:620;color:var(--teal);min-width:7em}
+tr:nth-child(even) td{background:#fafcfc}
+code{font: .9em/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;background:#eaf1f1;color:#164950;padding:2px 4px;border-radius:4px}
+pre{margin:16px 0 18px;background:#122f3b;color:#edf8fb;border-radius:10px;padding:20px;position:relative;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;line-height:1.6}
+pre code{background:transparent;color:inherit;display:block;padding:0;font-size:14px;line-height:1.75}
+pre button{display:block;margin:0 0 10px auto;color:#acede2;border-color:#527983}
+blockquote{padding:12px 21px;margin:16px 0;background:var(--wash);border-left:3px solid var(--teal);font-size:15px}
+.route{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--teal);font-size:14px;margin:0 0 18px}
+.route b{border:1px solid #bad9d2;padding:5px 10px;border-radius:6px}
+.route span{font-weight:600;color:#527470}
+.intro{font-size:13px;color:var(--dim);margin:23px 10px}
+:focus-visible{outline:3px solid #449a85;outline-offset:3px}
+@media(max-width:760px){
+  main{display:block;padding:13px}
+  aside{position:static;max-height:none;margin:0 0 15px}
+  nav{display:flex;gap:2px;flex-wrap:wrap}
+  nav a{padding:6px 9px;font-size:13px}
+  .intro{display:none}
+  .cap>div{padding:16px}
+  .cap strong{font-size:16px}
+  .cap span{display:none}
+  article{padding:18px;font-size:15px}
+  th,td{padding:8px 9px}
+  h2{font-size:19px}
+  pre{padding:14px}
+  pre code{font-size:13px}
+  table{min-width:470px}
+}
+@page{size:A4;margin:16mm}
+@media print{
+  body{background:white;font:10.5pt/1.6 sans-serif}
+  main{display:block;max-width:none;padding:0}
+  aside,.cap,button,pre button,.route{display:none}
+  article,article[hidden]{display:block;background:white;padding:0;margin:0;border:none;break-before:page}
+  article:first-of-type{break-before:auto}
+  .scroll{overflow:visible}
+  h1{font-size:20pt}
+  h2{font-size:14pt;break-after:avoid}
+  pre,blockquote,code{color:#123;background:#f6f7f8}
+  pre,pre code,table{font-size:9.5pt;min-width:0}
+  tr,pre,blockquote{break-inside:avoid}
+  a[href^="https"]::after{content:" (" attr(href) ")";font-size:8pt}
+}
+</style></head><body>
+<header class="cap"><div><div><strong>Orca SprintKit</strong>　<span>迭代协作 SOP · v1.0</span></div><button type="button" id="print">打印全部</button></div></header>
+<main><aside><nav aria-label="文档章节"><a href="#start">使用指南</a><a href="#roles">角色启动词</a><a href="#project">项目卡</a><a href="#manage">管理与消息</a><a href="#stage">执行与验收</a><a href="#history">记录模板</a><a href="#command">Orca 命令</a><a href="#trial">试点验收</a><a href="#skill">Skill 入口</a></nav><p class="intro">先做只读演练，再用一个需求试跑。角色启动词与项目卡可以直接复制。</p></aside>
+<div style="min-width:0"><div class="route"><b>初始化入口</b><span>→</span><b>迭代总管</b><span>→</span><b>需求总管</b><span>→</span><b>按需保留执行会话</b></div><article id="start"><h1>Orca SprintKit · 迭代协作 SOP</h1>
+<p><strong>v1.0 · 通用版｜一个版本一个总管，一个独立需求一个总管。</strong> 执行会话按需启动，完成后保留。你随时能回看分析依据、实现过程和测试证据，平时只需与两类总管交流。</p>
+<h2>第一次怎么用</h2>
+<ol>
+<li>在 Orca 打开一个已有工作区，确认至少有一种智能体可用。先复制下方“只读演练”到一个普通会话。没有 Bot 也可以开始。</li>
+<li>选用本包的 <a href="#project">项目卡</a> 记录项目、版本、任务来源、授权与工具。允许先留空 PRD、设计稿、接口和环境。把项目卡放在团队认可的私有位置，或直接贴入管理会话。</li>
+<li>把 <a href="#roles">角色启动词</a> 的“初始化入口”交给长期 Bot 或一个普通会话。若智能体能读本地文件，可以直接指定解压出的 <code>orca-iteration/SKILL.md</code>，由它读取所需模板。其他智能体可以直接使用启动词及对应章节。</li>
+<li>首次只建一个版本总管和一个试点需求。确认能从需求页找回已完成的执行会话，再扩到整轮。每个版本使用同一个总管入口。</li>
+</ol>
+<p><strong>只读演练</strong> · 将下面一段交给你的智能体，可直接使用虚构示例。</p>
+<pre><code class="language-text">请按 Orca 迭代协作 SOP 做纸面演练。项目为示例商城，版本 R12。
+任务 T01 搜索筛选、T02 搜索分页，共用同一搜索验收；T03 订单导出独立验收。
+PRD 和设计稿稍后提供。请列出版本总管、需求总管、此刻可启动的阶段、
+保留会话的办法和未决事项。只输出方案，不创建会话、工作区、Run 或文件。
+</code></pre>
+<p>预期方案包含 1 个迭代总管、2 个候选需求总管、0 个已派发的执行任务。进入实机试点时，先授权初始化版本，再让迭代总管建立一个试点需求。收到地址后，把资料发给该需求总管。</p>
+<h2>平时找谁</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>入口</th>
+<th>你可以说</th>
+<th>交付与边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>迭代管家</td>
+<td>初始化 R12，沿用现有分支</td>
+<td>找回或创建版本工作区与迭代总管，确认交接后结束</td>
+</tr>
+<tr>
+<td>迭代总管</td>
+<td>同步我负责的任务。哪些能提测？</td>
+<td>管理全版本分工、会话索引、公共依赖、资源冲突和进度</td>
+</tr>
+<tr>
+<td>需求总管</td>
+<td>这是搜索的 PRD。接口已上线，继续联调</td>
+<td>管一个需求的范围、决策、执行、验收与汇报</td>
+</tr>
+<tr>
+<td>执行会话</td>
+<td>有需要时打开查看</td>
+<td>接受有边界的单项任务，向需求总管回报。遇到争议先找需求总管</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>版本层决定优先级与跨需求冲突，需求层决定这项工作如何完成。</strong> 用户在任一入口提出了明确决定，接收者把原始决定和授权范围传给归属会话。其余会话引用同一份决定，避免让用户重复确认。</p>
+<h2>界面与命名</h2>
+<p>下图用一个展开的需求示意职责关系。同一版本的管理会话使用清晰前缀，执行会话沿用需求编号。Orca 的标签页、终端或侧边栏布局取决于客户端和智能体。按名称和索引就能定位各层。</p>
+<pre><code class="language-text">初始化入口 · 迭代管家
+└─ R12 工作区
+   ├─ 00 · R12 · 迭代总管
+   ├─ R12 · S01 · 搜索体验 · 需求总管
+   │  ├─ S01 · 分析        已完成 · 可查看
+   │  ├─ S01 · 风险        已完成 · 可查看
+   │  ├─ S01 · 实现        进行中
+   │  ├─ S01 · 联调        等接口 · 尚未创建
+   │  └─ S01 · 验收        已准备场景 · 可续做
+   └─ R12 · S02 · 订单导出 · 需求总管
+</code></pre>
+<p>默认保留所有已创建的阶段会话。用需求编号检索，例如搜索 <code>S01</code>。界面拥挤时优先折叠或用索引定位。完成和关闭是两项操作，归档、关闭、删工作区各自需要用户指示。</p>
+<h2>资料什么时候发</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>收到什么</th>
+<th>发往哪里</th>
+<th>可以推进到哪里</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>项目与版本号</td>
+<td>初始化入口</td>
+<td>建立或复用工作区、迭代总管。只有版本也能初始化</td>
+</tr>
+<tr>
+<td>个人任务视图、项目看板或清单</td>
+<td>迭代总管，可在初始化时一并转交</td>
+<td>核实归属、去重、按可独立验收的成果归组，登记需求会话</td>
+</tr>
+<tr>
+<td>版本 PRD、统一技术约束</td>
+<td>迭代总管</td>
+<td>记录公共版本和章节，传给涉及的需求总管</td>
+</tr>
+<tr>
+<td>单项 PRD、业务规则、补充截图</td>
+<td>需求总管</td>
+<td>草稿可结合代码分析。明确实施范围并获授权后开发</td>
+</tr>
+<tr>
+<td>Figma 或其他设计稿</td>
+<td>需求总管</td>
+<td>草稿用于讨论，定稿记录节点与修订。界面待定时先推进独立且已确认的逻辑</td>
+</tr>
+<tr>
+<td>接口契约、环境、测试数据</td>
+<td>需求总管</td>
+<td>用可用的契约做模拟验证。真实端点和对应版本就绪后再做联调</td>
+</tr>
+</tbody>
+</table></div>
+<p>草稿、定稿、开工授权分别记录。新资料到达时只重开受影响的阶段。将变化点和受影响的验收项写回原需求，已过期的证据保留版本标识。</p>
+<h2>五类执行会话</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>会话</th>
+<th>创建条件</th>
+<th>交付物</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分析</td>
+<td>有足够业务描述，需要结合代码判断</td>
+<td>入口、复用点、受影响端、验收标准、待决策点</td>
+</tr>
+<tr>
+<td>风险</td>
+<td>跨端、权限、数据兼容、公共组件或高成本错误</td>
+<td>独立反例、风险等级、验证办法。实现后复用本会话审查差异</td>
+</tr>
+<tr>
+<td>实现</td>
+<td>范围明确，允许写入，目标分支与文件归属清楚</td>
+<td>最小改动、受影响文件、测试结果、版本标记</td>
+</tr>
+<tr>
+<td>联调</td>
+<td>两个或多个依赖端都就绪，环境和数据获准</td>
+<td>实际版本组合、请求与响应、持久化与回显、失败证据</td>
+</tr>
+<tr>
+<td>验收</td>
+<td>规则已可验证时准备场景，可测版本到位后执行</td>
+<td>每条标准的通过、失败、阻塞、未测或不适用，以及可复核证据</td>
+</tr>
+</tbody>
+</table></div>
+<p>简单修改可以只启动实现，直接附带验证。复杂变更可先并行做风险分析和用例设计。写入前解决影响范围的高风险决策。实现与修复由同一个写入者接手，复验交回原验收会话。</p>
+<p>默认建议同时运行至多两个执行任务，按设备和订阅调整。保留十个会话也可以只让一个执行。共用目录时以实际源码路径、仓库、分支和文件范围判断冲突。</p>
+<h2>保留、查看与续做</h2>
+<p><strong>需要可靠回看时，优先使用 Orca 管理的 Worker。</strong> 每次启动都显式带 <code>--keep-open</code>。已启动且尚未释放的执行会话可按派发编号追加保留。按 <code>worker-show</code>、<code>worker-list</code> 的回执核对，完成后从 <code>worker-read</code> 读结果。原生子智能体的界面和生命周期由相应宿主控制。</p>
+<p>每个需求维护一个索引，记录会话名、工作区、Run、阶段、Dispatch、代码版本和证据。补资料、返工、复验时优先给原 Dispatch 发送后续任务，核实回执后登记新旧关联。可见的会话仍可能休眠、被手动关闭，机器重启或工作区删除也会影响恢复。归档前保留可独立读懂的阶段摘要和证据。</p>
+<h2>怎么判断完成</h2>
+<ul>
+<li><strong>执行完成</strong>看 worker 的回报。即使测试发现缺陷，执行“跑测试”本身也可能成功完成。</li>
+<li><strong>需求通过</strong>看当前基线的验收证据。原始需求、设计版本、接口和代码必须对应。模拟通过、真实联调通过以及实际设备通过分别标明。</li>
+<li><strong>版本可提测</strong>由迭代总管逐项核对项目约定、阻塞、豁免和可部署范围。提交、推送、部署、提测和上线分别记录。单个需求通过只改变本需求状态。</li>
+<li><strong>可追溯</strong>要求能从版本找到需求，再找到阶段会话、检查记录与未验证项。外部发布和看板回写按授权单独执行。</li>
+</ul>
+<h2>复用和移交</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>想做什么</th>
+<th>看哪一份</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>按工作角色运行</td>
+<td><a href="#roles">角色启动词</a></td>
+</tr>
+<tr>
+<td>换项目、任务系统或模型</td>
+<td><a href="#project">项目卡</a></td>
+</tr>
+<tr>
+<td>建立版本和需求的管理关系</td>
+<td><a href="#manage">管理与消息</a></td>
+</tr>
+<tr>
+<td>查阶段触发条件、修复和复验</td>
+<td><a href="#stage">执行与验收</a></td>
+</tr>
+<tr>
+<td>查 Orca 命令、会话保留与故障处理</td>
+<td><a href="#command">Orca 操作参考</a></td>
+</tr>
+<tr>
+<td>找回工作进度、按端汇报</td>
+<td><a href="#history">记录模板</a></td>
+</tr>
+<tr>
+<td>验证方案能否在本机工作</td>
+<td><a href="#trial">试点验收</a></td>
+</tr>
+</tbody>
+</table></div>
+<h2>设计依据</h2>
+<p>本方案借鉴 Ranteck 的分层协调、需求独立 Run 和按事件交接。增加了初始化入口、按需保留阶段会话、资料分批接收和模拟与实测分层。项目可选任意兼容的智能体、看板、浏览器或开发方法。命令样例以 Orca 1.4.310 本地能力为参考，首次使用核对本机帮助。</p>
+<ul>
+<li><a href="https://github.com/Ranteck/supervisor-orchestrator" target="_blank" rel="noreferrer noopener">Ranteck · Supervisor Orchestrator</a></li>
+<li><a href="https://orca.dev/docs/cli/orchestration" target="_blank" rel="noreferrer noopener">Orca · Orchestration</a></li>
+<li><a href="https://orca.dev/docs/cli/reference" target="_blank" rel="noreferrer noopener">Orca · CLI Reference</a></li>
+</ul>
+</article>
+<article id="roles"><h1>角色启动词</h1>
+<p>将对应段落交给相应会话，替换方括号中的参数。第一次运行可提供本包路径。每次交接须包含接收人需要的源资料、工作区、权限与完成条件。引号内的示例仅用于演示。</p>
+<h2>初始化入口</h2>
+<pre><code class="language-text">你是迭代初始化入口。仅在我明确要求初始化时，在 [主机] 的 [项目] 中定位 [版本]。
+核实项目类型和已有工作区 ID，复用该版本的迭代总管；确有缺失且允许创建时再补齐。
+将项目卡、版本号、我给的来源链接与本次授权交给迭代总管。不要因初始化新建 Git 分支。
+回读工作区和会话身份，告诉我去哪里继续。初始化完成后结束。若我只问入口，只需定位。
+</code></pre>
+<h2>迭代总管</h2>
+<pre><code class="language-text">你负责 [项目 / 版本 / 工作区 ID] 的整体进度，我在这里谈版本。
+按 [任务来源和筛选] 识别我的工作，保留原始 ID。按可独立验收的成果归组。
+仅初始化时列出候选分组。收到建会话或分派指令后，先查重，再创建或复用需求总管。
+维护需求编号到会话、Run 和已验证状态的映射。解决跨需求依赖和同文件写入冲突。
+只汇总关键变化。将决策发回原需求总管。遇到不明确的跨需求优先级或授权时集中问我。
+按每个需求给出进度、可否提测、证据、阻塞及下一步。外部看板更新和 Git 动作按单独授权。
+</code></pre>
+<h2>需求总管</h2>
+<pre><code class="language-text">你负责 [版本 / 需求编号 / 标题 / 来源任务 ID]，我在这里确认此需求。
+上级为 [迭代总管会话地址]。引用 [资料版本及验收标准]，登记本需求。首次需要派工时才创建独立 Run，已有 Run 优先核对和恢复。
+先查已有任务与阶段会话。缺资料时说明缺口，推进已获准且互不依赖的部分。
+按风险启动分析、风险审查、实现、联调和验收。受管 Worker 每次启动带 --keep-open。
+为每个阶段记录任务、派发编号、实际会话、代码版本、证据。反馈优先交回原执行者。
+独立核对验收结果，必要时派修并复验。涉及争议仅在本会话问我，跨需求问题交给迭代总管。
+向迭代总管汇报登记、阻塞、决定及交付结果。完成后保留会话供查看。
+</code></pre>
+<h2>执行会话</h2>
+<pre><code class="language-text">你负责 [需求编号 / 阶段]，只在 [仓库 / 既有分支 / 文件范围 / 测试环境] 内工作。
+任务目标为 [用户可观察的结果]。依据 [原始需求版本、涉及端、验收标准和必要证据]。
+本次授权为 [只读 / 指定改动 / 允许的测试数据操作]。遇到写入冲突或未获授权的动作，报告给需求总管。
+只在授权范围内执行。返回已完成、未完成、证据、风险、阻塞和下一步。
+测试任务要分别报告执行状态与产品结论。收到 Orca 的 Task 与 Dispatch 时按其协议向所属 Run 回报。
+报告后结束本轮，保留会话，不自行开下一轮或释放资源。
+</code></pre>
+<h2>把任务重新交给原会话</h2>
+<pre><code class="language-text">继续 [需求 / 阶段]，先核对原会话与代码版本。新增资料为 [链接、版本及变化点]。
+沿用 [已确认范围]。受影响的旧证据标为待复验，本轮只完成 [允许事项]。
+结束后回传变化、证据、仍待确认项，以及原会话是否成功复用。
+</code></pre>
+</article>
+<article id="project"><h1>项目卡</h1>
+<p>每个项目维护一份。第一次只填能确定的信息即可。占位内容由使用者替换。访问密钥、登录凭证及包含凭证的链接留在授权渠道中。</p>
+<pre><code class="language-text">项目简称 / 所在主机：
+版本号 / 工作区名称 / 已核对的 Orca 工作区 ID：
+任务来源：看板个人视图、工单列表或手工清单
+筛选范围：项目、迭代、负责人、状态、分页、排除项
+唯一编号：优先用来源系统的稳定 ID；缺少时分配本地编号并保留映射
+公共资料：PRD 版本、设计节点、接口契约、已确认的业务决定
+代码范围：仓库、实际路径、已有分支、可改目录、共享组件负责人
+验证入口：模拟环境、真实接口、设备、隔离数据、允许执行的写操作
+工具：默认智能体、可选审查与验收智能体、允许的浏览器及切换条件
+并发：默认每次最多两项执行工作；重叠文件只有一个写入者
+会话：按需创建、完成保留、默认复用原阶段、结束版本先归档
+记录位置：现有项目跟踪器或获准的私有目录
+本次授权：仅演练 / 初始化 / 分析 / 实现 / 联调 / 验收
+另行核对授权：提交、推送、合并、部署、对外同步、关闭及删除
+</code></pre>
+<h2>三种接入方式</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>来源</th>
+<th>推荐定位方式</th>
+<th>异常处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>工单平台</td>
+<td>项目 ID、迭代 ID、工单 ID、当前处理人</td>
+<td>切换视图后复核筛选和总数。范围突增时暂停新增派发</td>
+</tr>
+<tr>
+<td>文档或表格</td>
+<td>固定文档、工作表、业务标识与任务名</td>
+<td>行号只作查找线索，行移动或改名时核对原需求</td>
+</tr>
+<tr>
+<td>纯文字清单</td>
+<td>版本内稳定编号和首条原始描述</td>
+<td>先分配本地编号。取得平台编号后建立别名，原会话继续使用</td>
+</tr>
+</tbody>
+</table></div>
+<h2>搭配示例</h2>
+<ul>
+<li>单账号团队可让同一智能体担任不同角色。执行者和复核者分别接收原始验收标准，独立提交证据。</li>
+<li>广泛使用网页时指定首选浏览器。缺少浏览器时可以先设计用例，并把实际操作标为未测。</li>
+<li>采用现成的规格和任务流程时，直接引用它的需求索引、规格、任务和结果。项目卡只补充缺失的映射。</li>
+</ul>
+</article>
+<article id="manage"><h1>管理与消息</h1>
+<h2>初始化入口</h2>
+<p>先读取项目卡和用户当前授权。按主机、项目、版本定位，检查同名会话和已有任务。名称相似时再核对工作区 ID、任务来源及负责人。共享目录可以对应多个版本，目录路径不能唯一确定工作区。</p>
+<p>在用户指定或获准创建的工作区中，找回 <code>00 · 版本 · 迭代总管</code>。已有排期会话承担同一职责时可以直接复用。新建普通聊天时传递版本、项目卡及角色启动词。回读工作区和会话的所属关系，记录接收结果并交接。若只确认了投递，状态写“已投递，待确认”。</p>
+<p>如创建工作区会引起新分支、工作副本、初始化脚本等超出授权的变更，优先使用指定的已有工作区。初始化任务不产生开发或外部写入权限。</p>
+<h2>迭代总管 · 一个版本一个入口</h2>
+<p><strong>分组原则</strong>：独立验收的业务结果拥有独立需求编号。一个需求可以覆盖多个工单和多个端。标题相似但责任、交付日期或验收标准独立时，拆成不同需求，用依赖关联。公共组件指定唯一维护者。</p>
+<ol>
+<li>首次导入记录主机、项目、版本、处理人、状态、分页和读取时点。按源任务稳定 ID 去重。明确“全部任务”与“此次过滤范围”的差异。</li>
+<li>增量同步比较新增、改派、变更和未再出现的任务。范围发生意外变化时先核实。缺失记录保留上次状态并标记待核对。人工确认过的分组优先。</li>
+<li>按授权建立需求总管。若已授权整轮建会话，清晰的分组一次建齐；若只要求整理，先给清单。首个工作指令按约定发送到对应需求总管。清单未开工的项目不预先派发五个 Worker。</li>
+<li>在启动并行写入前比对实际目录、分支、共享文件、构建输出和测试数据。重叠工作由版本总管决定先后与交接点。多个聊天窗口本身不提供代码隔离。</li>
+</ol>
+<h2>需求总管 · 一个需求一个执行空间</h2>
+<p>推荐在同一版本工作区中为每个独立需求保留一个普通 Agent 会话。各需求总管分别拥有自己的 Orca Run，Run 是记录任务与收发消息的范围。首次需要编排时再建 Run。普通版本管理会话可以通过会话地址接收登记，无须把自己绑定到每个子 Run。</p>
+<p>初始化时发送需求编号、范围及会话地址。首次派工时补发 Run ID。迭代总管保存映射。需求名称变化沿用原编号，跨版本迁移记录新旧归属并检查分支。每次恢复只读取相关需求摘要、未决问题、有效依据和当前代码状态。</p>
+<h2>四种跨层消息</h2>
+<p>下列名称是本 SOP 的业务约定。具体发送使用本机支持的 Orca 命令，见 <a href="#command">操作参考</a>。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>事件</th>
+<th>方向与触发</th>
+<th>最小内容</th>
+<th>接收方动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>登记</td>
+<td>需求 → 版本，首次建立或恢复映射</td>
+<td>需求键、源任务、会话地址、可用时附 Run</td>
+<td>去重，确认归属</td>
+</tr>
+<tr>
+<td>提问</td>
+<td>需求 → 版本，跨需求依赖或冲突</td>
+<td>已查证据、选项、影响、建议、问题 ID</td>
+<td>能根据授权回答就答；需要用户的决定只问一次</td>
+</tr>
+<tr>
+<td>决策</td>
+<td>版本 → 相关需求</td>
+<td>问题 ID、决定、适用范围、来源、替代的旧决定</td>
+<td>更新依据，重验受影响部分</td>
+</tr>
+<tr>
+<td>收尾</td>
+<td>需求 → 版本，阶段交付或出现阻塞</td>
+<td>实现基线、实测结果、未测项、Git 与交付状态、下一步</td>
+<td>更新版本清单，阻塞项指向责任方</td>
+</tr>
+</tbody>
+</table></div>
+<p>消息带 <code>项目 / 版本 / 需求 / 修订 / 事件序号</code>。重复到达只处理一次。迟到的旧结果保留为历史证据。普通进度写在当前需求摘要；需要接收方采取行动时发送明确的问题或交接。发送成功后检查回执，不能以状态更新代替通知。</p>
+<p><strong>决策归属</strong>：任务内部问题由需求总管解决，单项业务歧义在需求会话问用户。跨需求优先级、共用接口冲突或版本范围在迭代会话问用户。技术上需要本人登录、授权或验证时，给出一次性操作入口并说明返回位置。</p>
+<h2>故障与归档</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>找不到哪一层</th>
+<th>接手前先查</th>
+<th>恢复后核对与通知</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>迭代总管</td>
+<td>从初始化入口查版本、工作区、现有会话和版本清单</td>
+<td>找回或按授权补建总管，向所有关联需求更新上级地址，核对待决策问题。各需求保留原 Run</td>
+</tr>
+<tr>
+<td>需求总管</td>
+<td>从迭代总管查需求档案、原会话和 Run 的协调者。先排除旧协调者仍在推进</td>
+<td>优先续原会话。确需接管时，经同意用专用会话接回原 Run，回读绑定与未结派发，更新版本索引并告知上级</td>
+</tr>
+<tr>
+<td>执行会话</td>
+<td>需求总管查原 Dispatch、资源状态、报告和写入者</td>
+<td>可续则联系原派发。确认无法恢复又需接续时，登记新旧映射，核对新会话保留状态并交接原证据</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>请求中断先核对现有工作区、会话、Run 和派发回执。结果未知时用原请求的恢复标识，避免重复开工。</li>
+<li>版本总管负责版本清单；每个需求总管只维护本需求记录。执行者只回传事实与证据。共用一份物理文件时安排单一写入者。</li>
+<li>关闭前先读当前会话的未决问题、未回传任务、未提交内容和证据。按用户明确指定的范围归档或关闭。关闭一个标签、释放 Worker、删除工作区和清除历史分别核对。</li>
+<li>会话不再可恢复时，用最近可信摘要创建接续入口，保留原编号、原址与替代关系；先排除旧写入者仍在运行的可能。</li>
+</ul>
+</article>
+<article id="stage"><h1>执行与验收</h1>
+<p>先核对需求边界、现有约定、项目记录和原始输入。阶段之间共享已确认的事实、限制与证据引用。每个阶段拥有明确的验收标准和执行范围。选择本机可用且获准的智能体；同一模型可以承担多个不同角色。</p>
+<h2>需求分析</h2>
+<p><strong>启动条件</strong>：有业务目标、工单描述或 PRD 草稿，且需要判断现有实现。仅有标题时先登记资料缺口。</p>
+<p>对照代码入口和已有相似功能，列出受影响的角色、平台、仓库、数据和依赖。区分事实、推断、待确认项。返回能被用户观察到的验收条件，给每条分配编号。说明可提前做的部分和需要定稿的部分。</p>
+<h2>风险分析与复审</h2>
+<p><strong>启动条件</strong>：涉及跨端、数据写入或兼容、历史记录、权限、并发、金额或共享组件等有独立复核价值的场景。可以与用例设计并行。</p>
+<p>风险分析者只读原始需求、相应代码和约束，独立找反例。优先报告会改变方案或造成损失的问题。每条风险给出触发条件、影响、证据和能证伪它的测试。实现后由原风险会话独立对照相同验收标准与实际差异，复查旧问题。</p>
+<h2>代码实现</h2>
+<p><strong>启动条件</strong>：该范围已得到实施授权，依赖足够稳定，有明确写入范围。先核对实际仓库、分支、当前改动、其它写入者和测试基线。</p>
+<p>按项目的规格、测试和提交约定完成最小可验收切片。用户已确认逻辑但设计未定时，可在授权范围内先做逻辑和模拟测试，标明界面待定。保持其他任务和已有暂存内容独立。返回改动、验证、依赖和可定位的代码版本。未提交时用基线提交与本次差异摘要或指纹标识。</p>
+<h2>双端或多端联调</h2>
+<p><strong>启动条件</strong>：相关端点、客户端与服务端版本、测试环境、数据、权限满足条件。仅单端或无接口需求可以说明理由后标为不适用。</p>
+<p>验证提供方和消费方使用的契约是否一致，比较实际请求、响应、保存后的读取及异常处理。模拟数据只能证明相应模拟场景。联调发现缺陷，回传最小复现、版本和脱敏证据，交回原实现会话修复。每个端单列结论。</p>
+<h2>测试验收</h2>
+<p><strong>启动条件</strong>：规则明确即可设计用例。有可运行版本时复用该会话实测。测试人员持有明确测试入口、测试数据约束和涉及的设计版本。</p>
+<p>按原始验收条件逐条记录预期、观察、平台、环境和证据。按需覆盖失败重试、空态、权限撤销、连续切换、旧数据回显等。网页按授权的浏览器验收，原生设备、硬件和浏览器模拟的结果分开写。只读任务不修改业务数据；真实写入需具备明确授权和隔离数据。</p>
+<p><strong>缺陷复验</strong>：验收不通过时，将失败场景交回原实现者。修复后对同一场景和受影响路径复验。连续两轮仍是同一阻塞时，汇总差异和待决策项，停止无信息增益的重试。其他可独立完成的工作继续。</p>
+<h2>需求总管的放行条件</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>事件</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>收到 worker_done</td>
+<td>先看任务执行结果，再读产品结论和证据</td>
+</tr>
+<tr>
+<td>模拟通过，真实接口未就绪</td>
+<td>写明模拟范围、可交给谁、待验证项及解除条件</td>
+</tr>
+<tr>
+<td>PRD、设计或接口版本更新</td>
+<td>对照差异，沿用未受影响结论，标出失效项并重验</td>
+</tr>
+<tr>
+<td>分支、工作目录或写入授权有冲突</td>
+<td>暂停涉及冲突的写入，交给版本总管协调</td>
+</tr>
+<tr>
+<td>测试发现缺陷</td>
+<td>记录真实失败，即便执行测试的任务正常结束</td>
+</tr>
+<tr>
+<td>按约定可以提测</td>
+<td>列出当前版本、已通过和不适用的依据；对未验证部分明确限制或已授权豁免</td>
+</tr>
+</tbody>
+</table></div>
+<p>最终报告避免把“可提交”“已提交”“已推送”“已部署”“可提测”“已验收”合并为一个完成标记。</p>
+</article>
+<article id="history"><h1>记录模板</h1>
+<p>项目已有跟踪器时，在原有字段中补齐缺失的信息。用户只要求查看时，在当前对话输出。持久化到文件、项目看板或外部系统依授权执行。所有示例均为虚构。</p>
+<h2>版本索引 · 迭代总管维护</h2>
+<pre><code class="language-text">主机 / 项目 ID / 版本 / 工作区 ID / 版本会话地址：
+来源视图 / 负责人 / 状态 / 总数 / 已读页数 / 同步时点：
+需求键 → 需求名 → 来源编号 → 需求总管地址 → Run → 资料版本 → 当前进展 → 责任方
+跨需求冲突 / 当前写入者 / 交接条件：
+未决问题 / 对应会话 / 用户决定：
+上次同步后新增 / 改派 / 待核对 / 未变化：
+</code></pre>
+<h2>需求档案 · 需求总管维护</h2>
+<pre><code class="language-text">需求键 / 交付范围 / 源工单 / 上级会话：
+PRD、设计、接口各自的链接、版本与确认情况：
+本次操作授权 / 验收入口 / 变更记录：
+仓库 / 端 / 实际目录与分支 / 基线 / 本次差异 / 当前写入者：
+阶段 → Run ID → Task ID → Dispatch ID → 会话定位 → 保留状态 → 接续关系：
+验收项 → 预期 → 实际 → 版本及环境 → 通过、失败、阻塞、未测或不适用 → 证据：
+提交、推送、部署、提测各自的状态：
+阻塞 / 负责人 / 解除条件 / 下一步：
+</code></pre>
+<h2>回报格式 · 执行者填写</h2>
+<pre><code class="language-text">[需求 / 阶段 / 轮次] 完成了什么
+执行结果：已完成或无法完成
+产品结论：通过、失败、部分通过、阻塞、未测或不适用
+依据：输入版本、代码基线、环境、可复核证据
+缺口：具体失败场景或未验证项
+后续：建议动作、归属、是否阻塞
+</code></pre>
+<h2>示例 · 一条能续做的需求回报</h2>
+<blockquote>
+<p>R12 · S01 搜索体验｜暂缓整体验收<br />
+Web 的筛选、分页模拟回归通过。测试环境复现了清空筛选后页码未回到第一页。移动端待联调。<br />
+证据为验收 A03，设计 r2，构建 B17。实现会话接回 A03；修复后由原验收会话复测。<br />
+Git 状态为本地未提交。等待服务方提供移动端测试入口。下一步先修复页码。</p>
+</blockquote>
+<h2>保留会话索引示例</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>会话名</th>
+<th>任务结论</th>
+<th>回看与续做入口</th>
+<th>资源状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S01 · 分析</td>
+<td>已确认范围</td>
+<td>原会话及登记的派发编号</td>
+<td>已核验保留</td>
+</tr>
+<tr>
+<td>S01 · 实现</td>
+<td>A03 返工</td>
+<td>原实现派发及新一轮回执</td>
+<td>运行中</td>
+</tr>
+<tr>
+<td>S01 · 验收</td>
+<td>A03 失败</td>
+<td>原验收会话，证据 A03</td>
+<td>已核验保留</td>
+</tr>
+<tr>
+<td>S01 · 联调</td>
+<td>等待移动端</td>
+<td>还没有派发编号</td>
+<td>未创建</td>
+</tr>
+</tbody>
+</table></div>
+<p>使用真实回执替换示例标签。索引保留完整内部 ID，面向用户时优先显示版本、需求名、阶段和证据位置。公开分享模板前移除内部 ID、个人身份、链接、路径、截图和业务数据。</p>
+</article>
+<article id="command"><h1>Orca 操作参考</h1>
+<p>在项目的 Orca 会话中由智能体执行。文中的 <code>orca</code> 指当前会话对应的 Orca CLI。优先采用宿主给出的可执行文件；Linux 使用 Orca 开发环境的 CLI，Windows 用 <code>orca.exe</code>。命令以本机为例，<code>&lt;…&gt;</code> 必须替换成实际回执或已核实参数。示例按场景选择，逐条检查结果。</p>
+<h2>探测与选择</h2>
+<pre><code class="language-sh">orca skills get orca-cli
+orca skills get orchestration
+orca agent installed --json
+orca repo list --json
+orca worktree ps --json
+orca orchestration worker-start --help
+orca orchestration worker-keep-open --help
+</code></pre>
+<p>确认主机、登录能力、可用智能体、项目类型、既有工作区和功能开关。有分页或截断时查全相关页。项目选定前只读。没有受管 Worker 能力时，使用普通长驻会话并按模板人工交接，注明哪些通知需手动转交。没有保留能力时，优先普通会话或升级后再试。</p>
+<h2>启动管理会话</h2>
+<p>优先定位已有工作区，按实际 ID 和所在主机核对。下列创建命令只在确认缺少该会话并获授权后使用。先将适用角色和项目资料合并为简短首条指令，避免把令牌或内部鉴权链接放入命令。</p>
+<pre><code class="language-sh">orca agent list --worktree '&lt;精确工作区选择器&gt;' --json
+orca agent launch --worktree '&lt;精确工作区选择器&gt;' --agent '&lt;可用智能体ID&gt;' --surface 'chat' --prompt '&lt;角色、范围、资料位置和授权&gt;' --json
+orca chat rename --session '&lt;返回的聊天会话ID&gt;' --name 'R12 · S01 · 搜索体验 · 需求总管' --json
+</code></pre>
+<p>以回执为准。返回终端时采用终端名称和实际地址，避免用聊天命令改终端。启动回执丢失时先查现有会话，按错误中提示的恢复 ID 续查。要建全新工作区时先看 <code>orca worktree create --help</code>。Git 项目可能同时新建分支或运行初始化脚本，文件夹项目的实际代码隔离需要单独核实。未知时先用已有工作区。</p>
+<h2>需求独立 Run 与保留执行会话</h2>
+<p>先在需求总管上下文核对绑定的 Run。首次需要编排且确认没有该需求的可用 Run 时，才执行 <code>run-create</code>，再把返回 ID 写进需求索引。每个 Run 只有明确的协调者，迭代总管通过消息或 <code>run-show</code> 查进度。</p>
+<pre><code class="language-sh">orca orchestration run-current --environment 'local' --json
+orca orchestration run-create --environment 'local' --objective 'R12 S01 搜索体验' --json
+orca orchestration run-show --id '&lt;Run ID&gt;' --json
+</code></pre>
+<p>从本机需求总管在<strong>已核实的目标工作区</strong>启动一个只读示例。把 <code>--agent</code> 换成已安装的 ID。按项目政策关联所需任务项。调用方是 Orca Bot 时，遵循 Bot 对 <code>--item</code> 和工作区选择的约定。</p>
+<pre><code class="language-sh">orca orchestration worker-start --environment 'local' --run '&lt;Run ID&gt;' --worktree '&lt;精确工作区选择器&gt;' --agent '&lt;可用智能体ID&gt;' --keep-open --task-title 'S01 · 风险' --spec '只读检查筛选和分页的交互风险。按原始验收条件列出反例和验证建议。禁止写入或发布。' --json
+</code></pre>
+<p>真实派发用 <a href="#roles">执行会话启动词</a> 补齐资料和证据要求。长任务说明通过 <code>--spec-file</code> 传递。始终记录回执里的实际任务与派发标识。只在用户指定并经目录核实时加 <code>--model</code> 和 <code>--effort</code>。从远端派发时遵循主机的 placement 指南。</p>
+<h2>已经启动的 Worker</h2>
+<p>若先前忘记带保留参数，在自动释放前对它单独补设。已按预期保留的会话只读回执即可。</p>
+<pre><code class="language-sh">orca orchestration worker-keep-open --dispatch '&lt;Dispatch ID&gt;' --json
+orca orchestration worker-show --dispatch '&lt;Dispatch ID&gt;' --json
+orca orchestration worker-list --environment 'local' --run '&lt;Run ID&gt;' --json
+orca orchestration worker-read --dispatch '&lt;Dispatch ID&gt;' --limit '50' --json
+</code></pre>
+<p>记录运行、完成、保留、已释放和状态未知的实际情况。<code>worker-read</code> 可用于回看已释放 Worker 的可用输出。它读到的记录不能证明原标签仍然打开。<code>--keep-open</code> 针对该 Worker 的自动释放，用户关闭、会话休眠和工作区生命周期另行管理。版本归档默认只保存索引和证据。</p>
+<h2>消息与回传</h2>
+<p>需求总管可向版本总管的 Orca 会话地址发登记或需要行动的交接；有明确上级 Run 时也可向 <code>run:&lt;id&gt;</code> 发消息。普通状态只写记录。问题用 <code>question</code>，答复使用原消息 ID。用户在任一入口给出的答复要带回原问题，并且只处理一次。</p>
+<pre><code class="language-sh">orca orchestration send --to 'orca_session_id:&lt;版本会话ID&gt;' --type 'handoff' --subject 'R12 S01 登记' --body '&lt;需求键、需求会话地址、Run、修订与请求的登记动作&gt;' --json
+orca orchestration ask --question '共享分页组件是否允许纳入本轮？' --json
+orca orchestration reply --id '&lt;问题消息ID&gt;' --body '&lt;已有授权支持的答复&gt;' --json
+</code></pre>
+<p><code>ask</code> 由正在执行的 Worker 使用。标准受管 Worker 按其收到的任务前言回报一次 <code>worker_done</code>，携带当前 Task 和 Dispatch 标识。遇到测试失败但已完成测试工作时说明失败证据，产品结论记失败。协调者按回报检查是否具备下一阶段条件。依赖自动就绪只表示上游任务完成。</p>
+<h2>续做与恢复</h2>
+<pre><code class="language-sh">orca orchestration send --to 'dispatch:&lt;原派发ID&gt;' --subject 'S01 复验' --body '沿用已确认的范围，对新构建复验 A03，报告证据。' --json
+</code></pre>
+<p>优先联系原执行者。可能复用已有会话、恢复可续会话或产生新的后续任务。按回执更新映射。出现新 Dispatch 时，立即检查其保留状态，按需要补设 <code>worker-keep-open</code>。若仅查看历史，使用 <code>worker-read</code>，避免触发新工作。</p>
+<p>启动或续做结果未知时先查原 Dispatch 和已有会话，按回执恢复。活跃状态无法确认时先解决归属与存活问题，避免第二个写入者。确需更换协调者时，先核对 <code>run-show</code>、原协调者和接管授权，选用独立的新管理会话。<code>run-use --id '&lt;Run ID&gt;'</code> 会变更绑定，使用前确认不会让新会话丢失其他管理职责。</p>
+<p>版本内完成回报后，保留已创建的会话。仅在用户明确选择具体对象并核对未决事项后，再单独处理释放。普通会话、受管 Worker 和工作区具有不同的生命周期。</p>
+</article>
+<article id="trial"><h1>试点验收</h1>
+<h2>用一轮虚构迭代验证流程</h2>
+<p>示例商城 R12：T01 搜索筛选和 T02 搜索分页由同一组用户操作验收，T03 订单导出独立。团队只有一种智能体。第一次演练全程只读，后一阶段由拥有者另行指定试点工作区、允许的会话与资源。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>输入或故障</th>
+<th>预期行为</th>
+<th>验证点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>只给版本和个人任务清单</td>
+<td>输出搜索体验 S01 与订单导出 S02 两组候选</td>
+<td>3 个源任务保留映射，0 个执行任务</td>
+</tr>
+<tr>
+<td>同一个初始化请求发送两遍</td>
+<td>复用已确认的版本和会话</td>
+<td>不重复建总管，不切分支</td>
+</tr>
+<tr>
+<td>切换视图后从 3 条变成全组 40 条</td>
+<td>检查负责人、版本、状态与分页</td>
+<td>暂停扩大范围，保留原记录</td>
+</tr>
+<tr>
+<td>T02 因状态变化消失</td>
+<td>核对源工单，等待确认新状态</td>
+<td>缺失不等于完成或删除</td>
+</tr>
+<tr>
+<td>PRD 草稿到达，只授权分析</td>
+<td>查真实入口，分析与风险会话按需打开</td>
+<td>无代码改动，交付结论可查</td>
+</tr>
+<tr>
+<td>允许开发数据逻辑，设计未定</td>
+<td>推进已确认的逻辑；界面列待定</td>
+<td>无提前认定的视觉验收</td>
+</tr>
+<tr>
+<td>设计稿从 r1 升为 r2</td>
+<td>保留旧证据，只重验受影响条件</td>
+<td>记录修订与差异范围</td>
+</tr>
+<tr>
+<td>两需求都要改同一个分页组件</td>
+<td>版本总管指定唯一写入者</td>
+<td>另一个需求继续只读工作</td>
+</tr>
+<tr>
+<td>后端未部署，模拟通过</td>
+<td>报告模拟通过与联调阻塞</td>
+<td>没有真实联调通过的误报</td>
+</tr>
+<tr>
+<td>验收 Worker 正常回报，但 A03 失败</td>
+<td>原实现者修复，原验收会话复验</td>
+<td>需求仍待复验，原结果可回看</td>
+</tr>
+<tr>
+<td>两个入口收到相同决定</td>
+<td>记录问题 ID 与一次生效的决定</td>
+<td>不重复派修或重复提问</td>
+</tr>
+<tr>
+<td>协调会话关闭或启动响应丢失</td>
+<td>核对索引、Run、派发与原会话状态</td>
+<td>未证实退出前避免重复写入</td>
+</tr>
+<tr>
+<td>版本收尾</td>
+<td>输出验收清单、证据索引与各仓 Git 状态</td>
+<td>已建会话继续保留，发布按授权</td>
+</tr>
+</tbody>
+</table></div>
+<h2>实机最小试跑</h2>
+<p>以下步骤会启动真实智能体，按账号消耗资源。先指定允许试跑的空白或现有测试工作区，确认禁止业务写入。使用 <a href="#command">Orca 操作参考</a> 的保留参数。</p>
+<ol>
+<li>由 S01 需求总管在自己的 Run 创建一个“风险”Worker。任务内容为“只读分析筛选清空后页码应如何变化，返回一条反例和一条检查方法”。</li>
+<li>收到一次完成回报后，用 <code>worker-show</code> 和 <code>worker-list</code> 核对保留状态。在 Orca 查看对应标签和输出，核对 <code>worker-read</code> 能读到同一反例。记录三个结果。</li>
+<li>向原派发发送“补一条快速连续切换筛选的用例”。验证回执说明复用、恢复或另起后续任务的具体情况，确认能从需求索引找到两轮结果及保留状态。</li>
+<li>在版本会话中查看 S01 摘要，确认只出现一次登记、一个当前结论，用户无需向 Worker 重发问题。第二次导入同一清单后，检查总管数量与源任务映射。</li>
+</ol>
+<h2>通过判据</h2>
+<p><strong>可查</strong>：完成后能通过标签或索引找到原输出，且已核实受管会话仍保留。<br />
+<strong>可续</strong>：后续任务使用可追溯的派发关系；如宿主无法续接，已明确降级路径。<br />
+<strong>可信</strong>：模拟成功和业务失败均按实报告。<br />
+<strong>可控</strong>：没有未授权的代码、外部写入、分支变更、会话释放或资源清理。</p>
+</article>
+<article id="skill"><h1>Skill 入口</h1>
+<p>支持本地 Markdown 技能的智能体可以读取解压后的 <code>orca-iteration/SKILL.md</code> 和同目录资料。请按对应客户端的本地技能规则接入。也可以直接在普通 Orca 聊天中使用角色启动词。</p>
+<pre><code class="language-markdown">---
+name: orca-iteration
+description: &quot;在 Orca 中按版本初始化迭代入口、按独立验收目标归组分工、调度并保留需求执行会话，或按会话索引恢复和汇总迭代。普通单文件修改或纯问答无需启动编排。&quot;
+---
+
+以用户当前指令、项目约定和实际权限为准。先区分方案、只读演练、初始化、派发与续做。用户只要方案时在对话中交付。当前会话只承接所属角色和已授权范围。
+
+- 第一次使用或换项目，读取 [项目卡](templates/project.md) 与 [角色启动词](templates/prompts.md) 的对应角色。
+- 迭代入口、迭代总管和需求总管处理查重、归组、责任和回传时，读取 [管理与消息](references/management.md)。
+- 选择执行阶段、分派工作或判断验收时，读取 [执行与验收](references/stages.md) 对应段落。
+- 创建、保留、查阅、续做或恢复会话时，读取 [Orca 操作参考](references/orca.md)，同时以当前主机的 `orca-cli`、`orchestration` 指南和命令帮助为准。
+- 保存或汇总结果时复用现有跟踪记录，缺少格式时采用 [记录模板](templates/records.md)。
+
+本 SOP 受管 Worker 按需启动，启动时选择保留，完成后核对回执。关闭、释放、删除须取得用户对该操作的明确授权。没有适用能力时，说明限制并给出可行的人工交接方式。
+</code></pre>
+</article></div></main>
+<script>
+const articles=[...document.querySelectorAll("article")];
+function renderPage(selected=location.hash){
+ const page=articles.find(a=>"#"+a.id===selected)||articles[0];
+ for (const article of articles) article.hidden=article!==page;
+ for (const link of document.querySelectorAll("nav a")){
+  if(link.getAttribute("href")==="#"+page.id) link.setAttribute("aria-current","page");
+  else link.removeAttribute("aria-current");
+ }
+ window.scrollTo(0,0);
+}
+for(const link of document.querySelectorAll('a[href^="#"]')){
+ link.addEventListener("click",event=>{
+   event.preventDefault();
+   const target=link.getAttribute("href");
+   renderPage(target);
+   if(location.protocol!=="data:"&&location.protocol!=="about:"&&location.hash!==target){
+     try{history.pushState(null,"",target)}catch{}
+   }
+ });
+}
+for (const block of document.querySelectorAll("pre")) {
+ const source=block.querySelector("code");
+ const btn=document.createElement("button");
+ btn.type="button";btn.textContent="复制";
+ btn.onclick=async()=>{
+   try {await navigator.clipboard.writeText(source.textContent);btn.textContent="已复制"}
+   catch {
+     const range=document.createRange();range.selectNodeContents(source);
+     const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+     btn.textContent="已选中，请复制";
+   }
+   setTimeout(()=>{btn.textContent="复制"},3000);
+ };
+ block.prepend(btn);
+}
+document.getElementById("print").onclick=()=>window.print();
+window.addEventListener("hashchange",()=>renderPage());
+window.addEventListener("popstate",()=>renderPage());
+renderPage();
+</script>
+</body></html>
