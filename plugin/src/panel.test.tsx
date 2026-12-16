@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as panel from './panel'
-import * as main from './worker'
+import * as main from './test-worker.ts'
 import type { Answer } from './state.ts'
 
 async function openPage(view: TestPanel, name: string) {

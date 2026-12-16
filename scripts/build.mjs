@@ -3,8 +3,10 @@ import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFil
 import { dirname, join, relative, resolve } from 'node:path'
 import { root, dist, bundle, base, version, digest, run, report } from './common.mjs'
 import { checkMcp } from './mcp.mjs'
+import { checkManagement } from './management.mjs'
 
 checkMcp()
+checkManagement()
 
 function files(path) {
   const entries = readdirSync(path, { withFileTypes: true })
@@ -29,6 +31,12 @@ for (const folder of ['plugin', 'sprintkit']) {
 }
 // 清单和介绍图使用同一批已人工核对的原件，拒绝把临时截屏、元数据或测试附件带入发行包。
 const media = {
+  'assets/sprintkit-mark.png': [
+    'ef71c80d30e68ba254e3a6ecb984529526c5f5ded618104893cfd7e6d6bdb8bd',
+    256,
+    256,
+    256,
+  ],
   'assets/center-r12.png': [
     'd5b6748c2ca27cfe65495364a29ec0b3569e18a6af71d09b8aa64b9eb4992b74',
     1419,
@@ -91,10 +99,16 @@ assert.deepEqual(
   local.screenshots.map((item) => item.path),
   ['assets/center-r12.png', 'assets/board-r12.png', 'assets/workflow.png', 'assets/architecture.png'],
 )
-assert.deepEqual(
-  local.contributes.panels.map((p) => p.icon),
-  ['layers', 'check', 'branch'],
+assert.equal(local.contributes.panels.length, 1)
+assert.equal(
+  local.contributes.panels[0].icon.path,
+  'M2 8 L12 2 L22 8 L12 14 Z M2 13 L9 17.2 M2 17.7 L9 21.9 M13 18 L16.2 21.2 L22 14.8',
 )
+assert.equal(local.contributes.newFiles.length, 1)
+for (const entry of [...local.contributes.customEditors, ...local.contributes.newFiles]) {
+  assert.equal(entry.icon, 'assets/sprintkit-mark.png')
+  entry.icon = 'plugin/' + entry.icon
+}
 assert.equal(local.contributes.statusBarItems[0].icon, 'layers')
 local.icon = 'plugin/' + local.icon
 for (const item of [local.cover, ...local.screenshots]) {
@@ -119,6 +133,7 @@ const names = [
   'orca-plugin.json',
   'scripts/catalog.mjs',
   'scripts/mcp.mjs',
+  'scripts/management.mjs',
   'marketplace/README.md',
   'README.md',
   'SOP.md',

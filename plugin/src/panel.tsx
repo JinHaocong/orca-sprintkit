@@ -39,6 +39,7 @@ import {
   pages,
   here,
   ticket,
+  ticketOnly,
   request,
   snapshot,
   preview,
@@ -80,9 +81,11 @@ function Detail() {
     <Stack gap="md">
       <Stack gap="sm">
         <Row justify="between" wrap>
-          <Button size="sm" variant="ghost" icon="collapse" onPress={() => set(ticket, '')}>
-            概览
-          </Button>
+          {!read(ticketOnly) && (
+            <Button size="sm" variant="ghost" icon="collapse" onPress={() => set(ticket, '')}>
+              概览
+            </Button>
+          )}
           <Badge>{status(s, t)}</Badge>
         </Row>
         <Heading>
@@ -630,6 +633,7 @@ export default function Panel() {
     name = read(tab),
     pending = read(preview),
     current = s.projects.find((p) => p.id === s.selected)
+  const compact = read(ticketOnly)
   const Page =
     [Desk, Projects, Iterations, Roles, Workflow, Reports, Preferences][pages.indexOf(name)] || Desk
   const settings = ['偏好设置', '智能体与角色', '输出模板'].includes(name)
@@ -640,30 +644,34 @@ export default function Panel() {
   }
   return (
     <Stack gap="sm">
-      <Row justify="between" gap="xs" wrap>
-        <Button
-          icon="folder"
-          size="sm"
-          variant="ghost"
-          tooltip={current?.name || '项目管理'}
-          onPress={() => go(name === '项目管理' ? '工作台' : '项目管理')}
-        >
-          {current ? clip(current.name, 13) : '项目管理'}
-        </Button>
-        <Row gap="xs">
-          {current && icon('next', '切换项目', () => go('项目管理'))}
-          {icon('refresh', '刷新数据', () => {
-            set(draft, {})
-            return request('read')
-          })}
+      {!compact && (
+        <Row justify="between" gap="xs" wrap>
+          <Button
+            icon="folder"
+            size="sm"
+            variant="ghost"
+            tooltip={current?.name || '项目管理'}
+            onPress={() => go(name === '项目管理' ? '工作台' : '项目管理')}
+          >
+            {current ? clip(current.name, 13) : '项目管理'}
+          </Button>
+          <Row gap="xs">
+            {current && icon('next', '切换项目', () => go('项目管理'))}
+            {icon('refresh', '刷新数据', () => {
+              set(draft, {})
+              return request('read')
+            })}
+          </Row>
         </Row>
-      </Row>
-      <Tabs label="功能导航" value={active} onChange={go}>
-        <Tab value="工作台" label="概览" />
-        <Tab value="迭代管理" label="迭代" />
-        <Tab value="工作流编排" label="流程" />
-        <Tab value="偏好设置" label="设置" />
-      </Tabs>
+      )}
+      {!compact && (
+        <Tabs label="功能导航" value={active} onChange={go}>
+          <Tab value="工作台" label="概览" />
+          <Tab value="迭代管理" label="迭代" />
+          <Tab value="工作流编排" label="流程" />
+          <Tab value="偏好设置" label="设置" />
+        </Tabs>
+      )}
       {read(loading) && <Spinner label="正在读取" />}
       {!!read(error) && (
         <Callout tone="danger" title="未完成">
@@ -671,7 +679,7 @@ export default function Panel() {
             <Text>{read(error)}</Text>
             <Row wrap>
               {button('重新读取', () => request('read'))}
-              {button('前往恢复', () => jump('偏好设置', 'recovery'))}
+              {!compact && button('前往恢复', () => jump('偏好设置', 'recovery'))}
             </Row>
           </Stack>
         </Callout>
@@ -694,7 +702,7 @@ export default function Panel() {
         </Stack>
       ) : (
         <Stack gap="md">
-          {(name === '工作台' || name === '偏好设置') && !read(error) && (
+          {!compact && (name === '工作台' || name === '偏好设置') && !read(error) && (
             <Invitation settings={name === '偏好设置'} />
           )}
           {settings && (
@@ -716,13 +724,18 @@ export default function Panel() {
               ))}
             </Row>
           )}
-          {s.pending.some((row) => !row.viaManager) && (
+          {!compact && s.pending.some((row) => !row.viaManager) && (
             <Callout tone="warning" title="有待核对的宿主动作">
               {button('核对原记录', () => jump('偏好设置', 'recovery'))}
             </Callout>
           )}
           {s.pending
-            .filter((row) => row.viaManager && row.job?.iteration === s.current)
+            .filter(
+              (row) =>
+                row.viaManager &&
+                row.job?.iteration === s.current &&
+                (!compact || row.job?.ticket === read(ticket)),
+            )
             .map((row) => (
               <Stack key={row.key}>
                 <Text>
@@ -747,7 +760,15 @@ export default function Panel() {
                 )}
               </Stack>
             ))}
-          <Page />
+          {compact ? (
+            here().t ? (
+              <Detail />
+            ) : (
+              !read(loading) && <Text>需求或当前迭代已变化，请返回后重新选择。</Text>
+            )
+          ) : (
+            <Page />
+          )}
         </Stack>
       )}
     </Stack>

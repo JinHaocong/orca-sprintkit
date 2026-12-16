@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { migrate, encode } from './store.ts'
 import { fixture } from './fixture.ts'
 import { bookmark } from './board-file.ts'
-import * as main from './worker.ts'
+import * as main from './test-worker.ts'
 const target = { project: 'sample', iteration: 'r12' }
 test('RC5 临时看板只读，按稳定 ID 跨标签联动，拒绝跨项目、错阶段和过期选择', async () => {
   const s = migrate(fixture().current)
@@ -39,7 +39,7 @@ test('RC5 临时看板只读，按稳定 ID 跨标签联动，拒绝跨项目、
     ])
       assert.ok((await worker.request('board', { ...command, selection: { ...selection, ...patch } })).error)
     assert.ok((await worker.request('board', { ...command, revision: 1 })).error)
-    assert.ok(String(await worker.command('openBoard')).includes('临时看板'))
+    assert.ok(String(await worker.command('openBoard')).includes('＋ → SprintKit'))
     assert.deepEqual(host.callsOf('editor.open'), [])
     assert.deepEqual(host.callsOf('workspace.open'), [])
     assert.equal(migrate(host.data().storage.current).revision, 0)
@@ -85,7 +85,7 @@ test('RC5 入口文件需显式绑定，按版本 ID 复用，失效、越界和
   const worker = await mountWorker(main, { host })
   try {
     const launch = { op: 'launch' as const, target }
-    assert.ok((await worker.request('board', launch)).message?.includes('临时看板'))
+    assert.ok((await worker.request('board', launch)).message?.includes('＋ → SprintKit'))
     assert.deepEqual(await readdir(path), [])
     await writeFile(absolute, bookmark(i) + '\n')
     await symlink(absolute, join(path, 'link.sprintkit-board'))

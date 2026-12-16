@@ -3,6 +3,7 @@ import type { BoardRequest, BoardResult } from './board-model.ts'
 import type { Command, Answer } from './state.ts'
 declare module 'orca' {
   interface PluginRequests {
+    management: { input: Command; output: Answer }
     center: { input: CenterRequest; output: CenterReply }
     centerRelay: { input: Relay; output: boolean }
     boardCommand: { input: Command; output: Omit<Answer, 'state'> & { revision: number } }

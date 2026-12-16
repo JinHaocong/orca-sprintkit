@@ -29,6 +29,8 @@ export const formStyle = `
 .cf-root select{appearance:auto}
 .cf-root button{font-weight:500;white-space:normal}
 .cf-root .cf-small{font-size:13px;min-height:29px;padding:3px 9px}
+.cf-root .cf-delete-preset{display:inline-flex;gap:5px;align-items:center;color:color-mix(in srgb,var(--orca-destructive,var(--cf-fg)) 70%,var(--cf-fg));white-space:nowrap}
+.cf-root .cf-delete-preset:not(:disabled):hover{color:color-mix(in srgb,var(--orca-destructive,var(--cf-fg)) 70%,var(--cf-fg));background:color-mix(in srgb,currentColor 9%,var(--cf-card))}
 .cf-root .cf-link{background:none;border:0;color:var(--cf-text);font-size:13px;padding:3px 7px;min-height:28px}
 .cf-root :is(button,select):disabled{opacity:.5;cursor:default}
 .cf-root :is(button:not(:disabled),.cf-upload):hover{background:var(--orca-accent,var(--cf-tint));color:var(--orca-accent-foreground,var(--cf-fg))}

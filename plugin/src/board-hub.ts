@@ -24,8 +24,7 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
   }
   async function open(s: Snapshot, i: Iteration) {
     const p = s.projects.find((p) => p.id === i.project)!
-    const hint =
-      '请切回该版本的已有标签，或点标签栏「＋ → SprintKit · 临时看板」。在迭代协作 → 设置可固定入口。'
+    const hint = '请切回该版本的已有标签，或点标签栏「＋ → SprintKit」。在 SprintKit 右栏 → 设置可固定入口。'
     if (!i.boardPath) {
       if (i.id !== s.current) return '请在「迭代」中先切到 ' + i.version + '。' + hint
       publish(i)
@@ -44,7 +43,7 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
     )
     ensure((await orca.host.call('editor.open', location)).opened, '宿主未确认打开文件')
     publish(i)
-    return '已请求打开 ' + p.name + ' · ' + i.version + '。如显示源码，请切换至「SprintKit · 迭代看板」。'
+    return '已请求打开 ' + p.name + ' · ' + i.version + '。如显示源码，请切换至「SprintKit」。'
   }
   async function handle(input: BoardRequest): Promise<BoardResult> {
     try {
@@ -77,7 +76,7 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
       if (input.op === 'launch') {
         ensure(input.revision === undefined || input.revision === s.revision, '版本已更新，请刷新后重试')
         const i = input.target ? version(s, input.target) : s.iterations.find((row) => row.id === s.current)
-        if (!i) return { message: '请先在右栏「SprintKit · 管理与验收」接入项目并选择迭代。' }
+        if (!i) return { message: '请点标签栏「＋ → SprintKit」，从工作台接入项目并选择迭代。' }
         let action = opening.get(i.id)
         if (!action) {
           action = open(s, i).finally(() => opening.delete(i.id))
@@ -92,7 +91,7 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
         : input.target
           ? version(s, input.target)
           : s.iterations.find((row) => row.id === (input.document === undefined ? active : s.current))
-      ensure(!token || i, '此入口与本机迭代不匹配。请在迭代协作 → 设置重新导出。')
+      ensure(!token || i, '此入口与本机迭代不匹配。请在 SprintKit 右栏 → 设置重新导出。')
       if (input.document !== undefined && i && i.id !== active) publish(i)
       return { view: boardView(s, i, i ? choices.get(i.id) : undefined) }
     } catch (e) {
@@ -102,7 +101,7 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
   orca.panels.handle('board', async (input) => JSON.parse(JSON.stringify(await handle(input))))
   orca.commands.register('openBoard', async () => {
     const r = await handle({ op: 'launch' })
-    return r.error ? r.error + '。可先用标签栏「＋ → SprintKit · 临时看板」。' : r.message
+    return r.error ? r.error + '。可先用标签栏「＋ → SprintKit」。' : r.message
   })
   return changed
 }

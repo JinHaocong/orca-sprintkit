@@ -25,32 +25,33 @@ export const tag = (t: Card) =>
   `<span class="number" title="${esc(t.number)}">${esc(t.number)}</span><span class="scope t${t.scope === 'frontend' ? 1 : t.scope === 'backend' ? 2 : 0}">${esc(t.side)}</span>`
 export const target = (v: BoardView): Target => ({ project: v.project, iteration: v.iteration })
 export const currentCard = (v: BoardView) => v.tickets.find((x) => x.id === v.ticket)
-export const mount = (className: string) => {
+export const mount = (className: string, container: HTMLElement = document.body) => {
   const css = document.createElement('style')
   css.textContent = style
   document.head.append(css)
-  document.body.innerHTML = `<main class="${className}"><p class="info">正在读取迭代…</p></main><dialog></dialog><output role="status"></output>`
-  return document.querySelector('main')!
+  css.id = 'sk-board-css'
+  container.innerHTML = `<main class="${className}"><p class="info">正在读取迭代…</p></main><dialog class="board-dialog"></dialog><output class="board-notice" role="status"></output>`
+  return container.querySelector('main')!
 }
 let timer = 0
 export function notice(text: string) {
-  const out = document.querySelector('output')!
+  const out = document.querySelector<HTMLOutputElement>('.board-notice')!
   out.textContent = text
   clearTimeout(timer)
   timer = window.setTimeout(() => (out.textContent = ''), 4800)
 }
 export function close() {
-  document.querySelector('dialog')?.close()
+  document.querySelector<HTMLDialogElement>('.board-dialog')?.close()
 }
 export function popup(title: string, body: string) {
-  const d = document.querySelector('dialog')!
+  const d = document.querySelector<HTMLDialogElement>('.board-dialog')!
   d.innerHTML = `<section class="stack"><div class="row"><h2>${esc(title)}</h2>${btn('close', icon(60022), '', '关闭')}</div>${body}<p role="alert" class="error"></p></section>`
   if (!d.open) d.showModal()
   return d
 }
 export function fail(error: unknown) {
   const msg = error instanceof Error ? error.message : String(error)
-  const area = document.querySelector('dialog[open] .error')
+  const area = document.querySelector('.board-dialog[open] .error')
   if (area) area.textContent = msg
   else popup('操作未完成', `<p>${esc(msg)}</p>${btn('retry', '重新读取', 'action')}`)
 }
@@ -80,7 +81,7 @@ export async function board(input: BoardRequest) {
 }
 export async function launch(v: BoardView) {
   const result = await orca.plugin.request('board', { op: 'launch', target: target(v), revision: v.revision })
-  if (result.error) throw Error(result.error + '。可先用标签栏「＋ → SprintKit · 临时看板」。')
+  if (result.error) throw Error(result.error + '。可先用标签栏「＋ → SprintKit」。')
   popup('打开看板', `<p>${esc(result.message)}</p>${btn('settings', '固定入口设置', 'action')}`)
 }
 export async function link(url: string) {

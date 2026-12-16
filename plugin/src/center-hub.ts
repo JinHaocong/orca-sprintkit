@@ -69,7 +69,10 @@ export async function answerCenter(request: Request, input: CenterRequest): Prom
     return { ...rest, revision: state.revision }
   }
   ensure(
-    scope && ['discover', 'export', 'savePreset', 'config', 'authorizeRoles', 'boardPath'].includes(op),
+    scope &&
+      ['discover', 'export', 'savePreset', 'deletePreset', 'config', 'authorizeRoles', 'boardPath'].includes(
+        op,
+      ),
     '配置中心不支持该操作',
   )
   plain(args)
@@ -91,11 +94,14 @@ export function centerHub(orca: OrcaWorkerApi, request: Request) {
   let active: { id: string; panel: string; display: Side } | undefined
   let inspector = ''
   orca.panels.handle('center', async (input, { panel }) => {
-    ensure(panel.surface === 'editor' && panel.contributionId === 'center', '仅限配置中心编辑器')
+    ensure(
+      panel.surface === 'editor' && ['center', 'workbench'].includes(panel.contributionId),
+      '仅限配置中心编辑器',
+    )
     return JSON.parse(JSON.stringify(await answerCenter(request, input)))
   })
   orca.panels.handle('centerRelay', (x, { panel }) => {
-    if (panel.surface === 'editor' && panel.contributionId === 'center') {
+    if (panel.surface === 'editor' && ['center', 'workbench'].includes(panel.contributionId)) {
       if ('display' in x) {
         ensure(JSON.stringify(x.display).length < 56000, '详情过长，请用编辑器内详情')
         active = { panel: panel.id, id: x.display.id, display: x.display }

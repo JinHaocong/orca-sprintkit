@@ -1,4 +1,4 @@
-import { btn, combo, esc, gap, listen, svg, toggle } from './center-ui.ts'
+import { btn, combo, esc, gap, listen, stageRemoval, svg, toggle } from './center-ui.ts'
 import { durations, levels, type Side, type Edit } from './center-model.ts'
 import type { Args, RecordMap } from './domain.ts'
 import { centerStyle } from './center-style.ts'
@@ -110,6 +110,7 @@ function detail(d: Side) {
     (!s.agent && d.catalog.length === 1 ? d.catalog[0] : undefined)
   const display = Object.hasOwn(iconNames, s.id) ? iconNames[s.id] : 'flow'
   const index = d.labels.findIndex((x) => x.id === s.id)
+  const remove = stageRemoval(d.labels, s.id)
   const deps = s.deps.map((id) => d.labels.find((x) => x.id === id)?.label).join('、') || '无'
   const more = (txt: string, v: string, ic: string, action = 'rules') =>
     '<div class="control"><span>' +
@@ -151,7 +152,16 @@ function detail(d: Side) {
     btn('rules', svg('add', 14) + '添加技能', 'chip') +
     '</div>' +
     sep +
-    group('执行规则', btn('remove', svg('minus', 16), 'inln', '移除阶段')) +
+    group(
+      '执行规则',
+      btn(
+        'remove',
+        svg('trash', 15) + '删除阶段',
+        'inln stage-delete',
+        remove.title,
+        remove.allowed ? '' : 'disabled',
+      ),
+    ) +
     more('前置阶段', deps, 'file') +
     '<div class="control"><span>启动方式</span>' +
     combo(
@@ -189,8 +199,11 @@ export function showDetail(root: HTMLElement, d: Side, send: (change: Edit) => v
       fields: Args = {}
     const action = (action: Edit['action']) => send({ id: d.id, stage: s?.id, action })
     if (v === '@find') return action('discover')
-    if (['close', 'remove', 'access', 'rules', 'reset', 'discover'].includes(key))
-      return action(key as Edit['action'])
+    if (key === 'remove') {
+      if (s && stageRemoval(d.labels, s.id).allowed && body.isConnected) action('remove')
+      return
+    }
+    if (['close', 'access', 'rules', 'reset', 'discover'].includes(key)) return action(key as Edit['action'])
     if (!s) return
     if (key === 'keep' || key === 'enabled') fields[key] = !s[key]
     else if (key === 'independent') fields.independent = s.independent === false
@@ -216,21 +229,26 @@ export function connectDetail(root: HTMLElement, available: () => boolean) {
     content = document.createElement('div')
   style.textContent = centerStyle
   shadow.append(style, content)
+  let sequence = 0
   function hide() {
+    sequence++
     host.hidden = true
-    root.style.removeProperty('display')
+    if (!root.hidden) root.style.removeProperty('display')
   }
   orca.plugin.on('centerDisplay', (data) => {
     if (!data) return hide()
     if (!available()) return
+    const token = ++sequence
     const send = (edit: Edit) => {
       if (edit.action === 'close') hide()
       void orca.plugin
         .request('centerRelay', { edit })
         .then((ok) => {
-          if (!ok) hide()
+          if (!ok && token === sequence) hide()
         })
-        .catch(hide)
+        .catch(() => {
+          if (token === sequence) hide()
+        })
     }
     showDetail(content, data, send)
     root.style.display = 'none'

@@ -6,58 +6,98 @@ import assert from 'node:assert/strict'
 import { root, version } from './common.mjs'
 
 // Orca passes literal argv, not a plugin-relative cwd. Publish a pinned, local-only entry
-// in both manifests. The stdio code is assembled from the same two human-readable sources.
-// Orca 可能在用户选择开启桥接前就把服务分发给客户端。未就绪的新进程只做空握手，
-// 不加载工具代码、不读项目、不发心跳。用户明确授权后重新打开客户端即可。
-const entry = [
-  "const fs = require('node:fs'), path = require('node:path');",
-  "const dir = path.join(require('node:os').homedir(), '.sprintkit');",
-  "const hash = process.argv[1], file = path.join(dir, 'mcp-' + hash + '.mjs');",
-  'function passive() {',
-  "const lines = require('node:readline').createInterface({input:process.stdin});",
-  "lines.on('line', line => {",
-  "const out = {jsonrpc:'2.0', id:null};",
-  'try {',
-  'const {id,method,params} = JSON.parse(line); if (id === undefined) return;',
-  "if (id !== null && typeof id !== 'string' && typeof id !== 'number') throw Error();",
-  'out.id = id;',
-  "if (method === 'initialize') {",
-  'const v = params?.protocolVersion;',
-  "out.result = {protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(v) ? v : '2025-06-18',",
-  "capabilities:{tools:{}}, serverInfo:{name:'sprintkit',version:" + JSON.stringify(version) + '}};',
-  "} else if (method === 'tools/list') out.result = {tools:[]};",
-  "else if (method === 'ping') out.result = {};",
-  "else out.error = {code:-32601, message:'SprintKit 本机桥接未就绪，请确认授权后重新打开会话。'};",
-  "} catch { out.error = {code:-32700, message:'JSON 无效'}; }",
-  "process.stdout.write(JSON.stringify(out) + '\\n');",
-  '});',
-  '}',
-  'const info = p => fs.lstatSync(p, {throwIfNoEntry:false});',
-  'const privateEntry = s => s.uid === process.getuid?.() && !(s.mode & 0o077);',
-  'async function launch() {',
-  'if (!process.getuid) return passive();',
-  'const d = info(dir); if (!d) return passive();',
-  'if (!d.isDirectory() || !privateEntry(d)) throw Error();',
-  'const f = info(file); if (!f) return passive();',
-  'if (!f.isFile() || f.size > 524288 || !privateEntry(f)) throw Error();',
-  "if (require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== hash) throw Error();",
-  "const pointer = path.join(dir,'endpoint'), p = info(pointer); if (!p) return passive();",
-  'if (!p.isFile() || !privateEntry(p) || p.size !== 16) throw Error();',
-  "const name = fs.readFileSync(pointer,'utf8');",
-  'if (!/^ipc-[a-f0-9]{8}-[a-f0-9]{3}$/.test(name)) throw Error();',
-  'const address = path.join(dir,name), s = info(address); if (!s) return passive();',
-  'if (!s.isSocket() || s.uid !== process.getuid()) throw Error();',
-  'const online = await new Promise(resolve => {',
-  "const c = require('node:net').createConnection(address);",
-  'const finish = ok => {c.destroy(); resolve(ok)};',
-  "c.setTimeout(800, () => finish(false)).once('error', () => finish(false)).once('connect', () => finish(true));",
-  '});',
-  'if (!online) return passive();',
-  "await import(require('node:url').pathToFileURL(file).href);",
-  '}',
-  "launch().catch(() => { console.error('SprintKit MCP 启动校验失败，请检查本机权限、Node 版本和配置中心。'); process.exitCode = 1 });",
-].join(' ')
-assert.ok(entry.length <= 4096 && !/[\r\n]/.test(entry), 'MCP 启动参数须为单行且不超过 4096 个字符')
+
+// The host starts this file only after checking its pinned digest. Never place
+// shell commands, project data, user state or secrets in the generated source.
+function launcher(digest) {
+  return String.raw`import { lstatSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createHash } from 'node:crypto'
+import { createConnection } from 'node:net'
+import { createInterface } from 'node:readline'
+
+const version = ${JSON.stringify(version)}
+const expected = ${JSON.stringify(digest)}
+const dir = join(homedir(), '.sprintkit')
+const runtime = join(dir, 'mcp-' + expected + '.mjs')
+const pointer = join(dir, 'endpoint')
+const info = path => lstatSync(path, { throwIfNoEntry: false })
+const privateEntry = stat => stat.uid === process.getuid() && !(stat.mode & 0o077)
+
+// No tool imports, subscriptions, timers or retries until the user has enabled the bridge.
+function passive() {
+  createInterface({ input: process.stdin }).on('line', line => {
+    const out = { jsonrpc: '2.0', id: null }
+    try {
+      const { id, method, params } = JSON.parse(line)
+      if (id === undefined) return
+      if (id !== null && typeof id !== 'string' && typeof id !== 'number') throw Error()
+      out.id = id
+      if (method === 'initialize') {
+        const v = params?.protocolVersion
+        out.result = {
+          protocolVersion: ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'].includes(v) ? v : '2025-06-18',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'sprintkit', version },
+        }
+      } else if (method === 'tools/list') out.result = { tools: [] }
+      else if (method === 'ping') out.result = {}
+      else out.error = { code: -32601, message: 'SprintKit 本机桥接未就绪，请确认授权后重新打开会话。' }
+    } catch {
+      out.error = { code: -32700, message: 'JSON 无效' }
+    }
+    process.stdout.write(JSON.stringify(out) + '\n')
+  })
+}
+
+async function launch() {
+  const d = info(dir)
+  const self = info(process.argv[1])
+  if (!d?.isDirectory() || !privateEntry(d) || !self?.isFile() || !privateEntry(self) || self.mode & 0o200) throw Error()
+  const f = info(runtime)
+  if (!f) return passive()
+  if (!f.isFile() || f.size > 524288 || !privateEntry(f)) throw Error()
+  if (createHash('sha256').update(readFileSync(runtime)).digest('hex') !== expected) throw Error()
+  const p = info(pointer)
+  if (!p) return passive()
+  if (!p.isFile() || !privateEntry(p) || p.size !== 16) throw Error()
+  const name = readFileSync(pointer, 'utf8')
+  if (!/^ipc-[a-f0-9]{8}-[a-f0-9]{3}$/.test(name)) throw Error()
+  const address = join(dir, name)
+  const s = info(address)
+  if (!s) return passive()
+  if (!s.isSocket() || s.uid !== process.getuid()) throw Error()
+  const online = await new Promise(resolve => {
+    const c = createConnection(address)
+    const finish = ok => { c.destroy(); resolve(ok) }
+    c.setTimeout(800, () => finish(false)).once('error', () => finish(false)).once('connect', () => finish(true))
+  })
+  if (!online) return passive()
+  await import(pathToFileURL(runtime).href)
+}
+launch().catch(() => {
+  console.error('SprintKit MCP 启动校验失败，请检查本机权限、Node 版本和配置中心。')
+  process.exitCode = 1
+})
+`
+}
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex')
+function literal(name, text) {
+  return (
+    'export const ' +
+    name +
+    ' = [\n' +
+    text
+      .split('\n')
+      .map((line) => '  ' + JSON.stringify(line) + ',')
+      .join('\n') +
+    "\n].join('\\n')\n"
+  )
+}
+
 function bundle() {
   const read = (path) => readFileSync(join(root, path), 'utf8')
   const skill = read('sprintkit/scripts/role.mjs')
@@ -71,20 +111,35 @@ function bundle() {
     skill.split(start)[0] +
     mcp.split(start)[0].replace(/^import .*from '(?:\.\.\/sprintkit\/scripts\/role\.mjs|node:url)'\n/gm, '') +
     '\nawait serve()\n'
-  const digest = createHash('sha256').update(code).digest('hex')
+  const digest = sha256(code)
+  const launch = launcher(digest)
+  const stamp = sha256(launch)
+  const file = 'launcher-' + stamp.slice(0, 16) + '.mjs'
+  // The manifest is the trust anchor. Use system utilities rather than evaluating
+  // code from a workspace. Quote HOME and the filename for spaces and non-ASCII.
+  const entry = [
+    'file="${HOME:?}/.sprintkit/' + file + '"',
+    '[ -f "$file" ] && [ ! -L "$file" ]',
+    'hash=$(command -p sha256sum <"$file" 2>/dev/null || command -p shasum -a 256 <"$file")',
+    '[ "$hash" = "' + stamp + '  -" ]',
+    'exec node "$file"',
+  ].join(' && ')
   const source =
-    '// Generated with npm run sync:mcp from sprintkit/scripts/role.mjs and mcp/server.mjs.\n' +
+    '// Generated with npm run sync:mcp. See scripts/mcp.mjs, sprintkit/scripts/role.mjs and mcp/server.mjs.\n' +
+    'export const launcherFile = ' +
+    JSON.stringify(file) +
+    '\n' +
+    'export const launcherDigest = ' +
+    JSON.stringify(stamp) +
+    '\n' +
     'export const mcpDigest = ' +
     JSON.stringify(digest) +
-    '\nexport const mcpCode = [\n' +
-    code
-      .split('\n')
-      .map((line) => '  ' + JSON.stringify(line) + ',')
-      .join('\n') +
-    "\n].join('\\n')\n"
+    '\n' +
+    literal('launcherCode', launch) +
+    literal('mcpCode', code)
   return {
     source,
-    servers: [{ name: 'sprintkit', command: 'node', args: ['--input-type=commonjs', '-e', entry, digest] }],
+    servers: [{ name: 'sprintkit', command: '/bin/sh', args: ['-c', entry] }],
   }
 }
 export function checkMcp(write = false) {

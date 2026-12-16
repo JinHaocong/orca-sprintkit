@@ -20,6 +20,7 @@ import { empty, context, type Command, type Snapshot } from './state.ts'
 export const pages = ['工作台', '项目管理', '迭代管理', '智能体与角色', '工作流编排', '输出模板', '偏好设置']
 export const snapshot = atom<Snapshot>(empty()),
   tab = atom('view', '工作台', { persist: 'plugin' })
+export const ticketOnly = atom(false)
 export const ticket = atom(''),
   draft = atom<RecordMap>({}),
   error = atom(''),

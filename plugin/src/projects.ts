@@ -1,11 +1,11 @@
-import { settingsText } from './words.ts'
+import { settingsText, short } from './words.ts'
 import { mkdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, relative, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Args, RecordMap } from './domain.ts'
 import type { Snapshot, Project } from './state.ts'
-import { context, find } from './state.ts'
-import { ensure, plain, presets, safe, str, validate } from './settings.ts'
+import { context, find, targetSettings } from './state.ts'
+import { ensure, MissingStage, plan, plain, presets, safe, str, validate, type Stage } from './settings.ts'
 import { detect, scan } from './probe.ts'
 import { hash } from './store.ts'
 export interface Workspace {
@@ -234,10 +234,65 @@ export function imported(data: unknown) {
   ensure(data.schema === 1 || (data.schema === 2 && data.checksum === hash(fields)), '预设版本或校验值错误')
   return portable(fields).fields
 }
+/** 配置变更可能让下级某项覆盖找不到原阶段，指出要切换的范围。 */
+function checkScope(s: Snapshot, args: Args, scope: string, running?: { id: string; reason: string }) {
+  try {
+    return context(s, args)
+  } catch (error) {
+    if (!(error instanceof MissingStage)) throw error
+    if (running?.id === error.id) throw Error(running.reason)
+    throw Error(
+      scope + ' 仍单独配置了阶段「' + short(error.id) + '」。请先在该范围选中此阶段，点「恢复继承」并保存。',
+    )
+  }
+}
+
+/** 只保护原来仍可见的派工。按稳定阶段 ID 和需求实际继承链比较，旧版本的缺项不阻断其他修改。 */
+function protectWorkflows(before: Snapshot, after: Snapshot, layer: Args) {
+  const jobs = before.assignments.filter(
+    (j) => j.receipt.state === 'running' || j.receipt.state === 'unknown',
+  )
+  for (const item of before.pending) if (item.job) jobs.push(item.job)
+  for (const job of jobs) {
+    if (!before.ledger.tickets.some((row) => row.id === job.ticket && row.iteration === job.iteration))
+      continue
+    const { p, i, t, values } = context(before, { ticket: job.ticket })
+    if (!p || !i || !t) continue
+    const m = before.management[t.id]
+    const child = before.projects.find((row) => row.id === job.project && row !== p)
+    if (![before.personal, p.config, i.config, m.config, child?.config].includes(layer)) continue
+    const message =
+      '阶段「' +
+      short(job.stage.label) +
+      '」仍在执行或待核对，请先核对「' +
+      short(t.title) +
+      '」的派工回执再修改流程'
+    const updated = checkScope(after, { ticket: t.id }, '需求「' + short(t.title) + '」', {
+      id: job.stage.id,
+      reason: message,
+    })
+    const visible = (fields: Args) =>
+      plan(fields.stages as Stage[], t.scope).some((row) => row.id === job.stage.id)
+    ensure(!visible(values) || visible(updated.values), message)
+    // 派往子仓的 Worker 还要保留实际目标仓库上的角色。调度时由主流程裁剪范围。
+    if (child) {
+      const enabled = (fields: Args) =>
+        (fields.stages as Stage[]).some((row) => row.id === job.stage.id && row.enabled)
+      if (enabled(targetSettings(before, p, i, m, child))) {
+        const target = find(after.projects, child.id, '派工目标仓库')
+        ensure(
+          enabled(targetSettings(after, updated.p!, updated.i!, after.management[t.id], target)),
+          message,
+        )
+      }
+    }
+  }
+}
+
 export function configure(s: Snapshot, a: Args) {
   const { p, i, t } = context(s, a)
   const level = a.level ?? 'project'
-  const target =
+  const original =
     level === 'personal'
       ? s.personal
       : level === 'ticket' && t
@@ -247,7 +302,8 @@ export function configure(s: Snapshot, a: Args) {
           : level === 'project'
             ? p?.config
             : null
-  ensure(target, '请先选择对应的应用范围')
+  ensure(original, '请先选择对应的应用范围')
+  const target = { ...original }
   const fields = a.preset ? getPreset(s, a.preset) : a.bundle ? imported(a.bundle) : a.fields
   plain(fields)
   ensure(Object.keys(fields).length, '没有需要保存的配置变化')
@@ -265,10 +321,27 @@ export function configure(s: Snapshot, a: Args) {
     else target[key] = value
   }
   validate(target)
-  context(s, a)
-  for (const project of s.projects) context(s, { project: project.id })
-  for (const iteration of s.iterations) context(s, { iteration: iteration.id })
-  for (const ticket of s.ledger.tickets) context(s, { ticket: ticket.id })
+  // 只复制本次编辑的配置层。预览或校验失败时，不改动原层和派工快照。
+  const next = { ...s }
+  if (level === 'personal') next.personal = target
+  else if (level === 'project')
+    next.projects = s.projects.map((row) => (row === p ? { ...row, config: target } : row))
+  else if (level === 'iteration')
+    next.iterations = s.iterations.map((row) => (row === i ? { ...row, config: target } : row))
+  else next.management = { ...s.management, [t!.id]: { ...s.management[t!.id], config: target } }
+  if (Object.keys(fields).some((k) => k === 'stages' || /^role\.[\w-]+\.(enabled|side)$/.test(k)))
+    protectWorkflows(s, next, original)
+  for (const project of next.projects)
+    checkScope(next, { project: project.id }, '项目「' + short(project.name) + '」')
+  for (const iteration of next.iterations)
+    checkScope(next, { iteration: iteration.id }, '迭代「' + short(iteration.version) + '」')
+  for (const ticket of next.ledger.tickets)
+    checkScope(next, { ticket: ticket.id }, '需求「' + short(ticket.title) + '」')
+  context(next, a)
+  if (level === 'personal') s.personal = target
+  else if (level === 'project') p!.config = target
+  else if (level === 'iteration') i!.config = target
+  else s.management[t!.id].config = target
   const count = s.assignments.filter((x) => x.receipt.state === 'running').length
   return (
     '修改' +

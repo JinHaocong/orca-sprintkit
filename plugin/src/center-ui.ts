@@ -1,4 +1,6 @@
+export const trashPath = 'M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7'
 const icons: Record<string, string> = {
+  trash: trashPath,
   flow: 'M3 3h6v6H3z M15 15h6v6h-6z M6 9v6q0 3 3 3h6 M12 15l3 3-3 3',
   branch: 'M4 4h6v6H4zM3 17h6v5H3zM15 17h6v5h-6zM7 10v3h11v4M6 17v-4h1',
   layers: 'M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5',
@@ -56,6 +58,17 @@ export const esc = (text: unknown) =>
 export const svg = (name: string, size = 17) =>
   `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${icons[name] || icons.grid}"/></svg>`
 export const gap = '<div class="space"></div>'
+/** 画布、列表、侧栏共用删除提示。显示名可以重复，始终按唯一 ID 定位。 */
+export function stageRemoval(labels: readonly { id: string; label: string }[], id: string) {
+  const matches = labels.filter((x) => x.id === id)
+  const allowed = labels.length > 1 && matches.length === 1
+  const title = allowed
+    ? '删除阶段「' + matches[0].label + '」'
+    : labels.length <= 1
+      ? '至少保留一个阶段'
+      : '无法确定阶段，请刷新后重试'
+  return { allowed, title }
+}
 export const btn = (name: string, body: string, cls = 'action', title = '', extra = '') =>
   `<button type="button" class="${cls}" data-cmd="${esc(name)}" ${title ? 'aria-label="' + esc(title) + '" title="' + esc(title) + '"' : ''} ${extra}>${body}</button>`
 export const toggle = (key: string, value: boolean, label: string, disabled = false) =>

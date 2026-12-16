@@ -1,4 +1,5 @@
 import { ensure, graph, type Stage } from './settings.ts'
+import { stageRemoval, trashPath } from './center-ui.ts'
 
 type Point = { x: number; y: number }
 const W = 166,
@@ -86,6 +87,7 @@ const effort = new Map(
 const label = (s: Stage) => (s.agent.toLowerCase() === 'codex' ? 'Codex' : s.agent || '继承宿主')
 const strength = (s: Stage) => effort.get(s.effort) || s.effort || '继承'
 const art = {
+  trash: trashPath,
   analysis: 'M5 2h10l5 5v15H5zM14 2v6h6M8 12h8m-8 4h6',
   risk: 'M12 2c3 2 6 3 9 3v6q0 7-9 11-9-4-9-11V5q4 0 9-3zM12 8v5m0 3v.2',
   backend: 'M3 6c0-5 18-5 18 0S3 11 3 6v12c0 5 18 5 18 0V6M3 12c0 5 18 5 18 0',
@@ -131,12 +133,47 @@ function button(title: string, cls: string, fn: () => void, text = '') {
   return b
 }
 type Change = (next: () => Stage[]) => void
+type Remove = (id: string) => void
+
+/** 限定到获得焦点的画布节点与依赖线。输入法、系统组合键和长按不触发删除。 */
+export function canvasDelete(e: KeyboardEvent) {
+  if (
+    !['Delete', 'Backspace'].includes(e.key) ||
+    e.defaultPrevented ||
+    e.repeat ||
+    e.isComposing ||
+    e.altKey ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.shiftKey
+  )
+    return false
+  const target = e.currentTarget as Element | null
+  if (
+    !target ||
+    target !== e.target ||
+    !target.matches('button.skg-select:focus, .skg-links g[role="button"]:focus') ||
+    target.closest('[contenteditable]:not([contenteditable="false"])')
+  )
+    return false
+  e.preventDefault()
+  e.stopPropagation()
+  return true
+}
+function deleteButton(stages: Stage[], id: string, remove: Remove) {
+  const { allowed, title } = stageRemoval(stages, id)
+  const control = button(title, 'skg-remove', () => remove(id))
+  control.disabled = !allowed
+  control.append(icon('trash', 14), '删除阶段')
+  return control
+}
 function renderRows(
   box: HTMLElement,
   stages: Stage[],
   selected: string,
   select: (id: string) => void,
   change: Change,
+  remove?: Remove,
 ) {
   const list = el('div', 'skg-list')
   box.append(list)
@@ -201,6 +238,7 @@ function renderRows(
       move.disabled = !dest
       row.append(move)
     }
+    if (remove) row.append(deleteButton(stages, s.id, remove))
     list.append(row)
   })
 }
@@ -229,7 +267,7 @@ const css = `
 .skg-links g:hover,.skg-links g:focus-visible,.skg-links g.skg-active{stroke:var(--orca-destructive,#e67770);stroke-width:3}
 .skg-preview{stroke:var(--main);fill:none;stroke-width:2;stroke-dasharray:5 3;pointer-events:none}
 .skg-node{position:absolute;width:166px;height:116px;border-radius:10px;background:var(--card);border:1px solid var(--input);box-shadow:0 2px 5px #0000000a}
-.skg-node[data-disabled]{opacity:.58}
+.skg-node[data-disabled] .skg-select{opacity:.58}
 .skg-node:hover{border-color:var(--mid);z-index:2}
 .skg-node.skg-chosen{background:color-mix(in srgb,var(--main) 7%,var(--card));border-color:var(--main);box-shadow:0 0 0 3px color-mix(in srgb,var(--main) 11%,transparent)}
 .skg .skg-select{display:block;align-content:start;padding:15px 14px 12px;height:100%;width:100%;border-radius:10px;cursor:grab;touch-action:none}
@@ -266,6 +304,7 @@ const css = `
 .skg-tools button:hover,.skg-hint button:hover{color:var(--fg);background:var(--orca-accent);border-radius:5px}
 .skg-hint{position:absolute;bottom:22px;left:18px;color:var(--mid);font-size:13px;gap:7px;max-width:calc(100% - 196px)}
 .skg-hint svg{stroke:var(--pass)}
+.skg-edge-tip{border-left:1px solid var(--input);padding-left:10px;margin-left:3px;white-space:nowrap}
 .skg-hint.skg-prompt{border:1px solid var(--input);background:var(--card);padding:8px;border-radius:8px;bottom:14px;z-index:5;color:var(--fg)}
 .skg-hint button{white-space:nowrap;flex:none}
 .skg-list{background:var(--card);overflow:auto;height:100%;padding:6px 16px;color:var(--ink)}
@@ -277,7 +316,18 @@ const css = `
 .skg .skg-chip,.skg .skg-arrow,.skg-deps select{padding:5px 8px;border:1px solid var(--input);border-radius:6px;font-size:13px;color:var(--ink);background:var(--card);overflow-wrap:anywhere;max-width:100%}
 .skg .skg-deps select{appearance:auto;width:auto;cursor:pointer}
 .skg .skg-chip:hover,.skg .skg-arrow:hover{background:var(--orca-accent)}
-@container (max-width:530px){.skg-row{grid-template-columns:1fr 32px 32px}.skg-deps{grid-row:2;grid-column:1/-1}.skg-hint{bottom:14px;left:10px}.skg-hint.skg-prompt{max-width:calc(100% - 20px);bottom:55px}.skg-tools{right:10px;bottom:8px}}
+.skg .skg-remove,.skg .skg-detach{color:color-mix(in srgb,var(--orca-destructive,var(--fg)) 70%,var(--fg));border-radius:6px;white-space:nowrap;font-weight:500;font-size:13px;gap:4px;padding:5px 7px}
+.skg .skg-remove{background:var(--card);border:1px solid var(--input)}
+.skg .skg-remove:hover:not(:disabled),.skg .skg-remove:focus-visible,.skg .skg-detach:hover{background:color-mix(in srgb,currentColor 9%,var(--card));border-color:currentColor}
+.skg .skg-node .skg-remove{position:absolute;top:-12px;right:5px;height:24px;padding:0 6px;font-size:12px;opacity:0;pointer-events:none}
+.skg .skg-node:is(.skg-chosen,:hover,:focus-within) .skg-remove{opacity:1;pointer-events:auto}
+.skg-linking .skg-node .skg-remove{visibility:hidden}
+.skg .skg-node .skg-remove:disabled{color:var(--mid)}
+.skg .skg-row:has(.skg-remove){grid-template-columns:minmax(110px,25%) minmax(0,1fr) 32px 32px auto}
+.skg-hint .skg-detach svg{stroke:currentColor}
+@container (max-width:610px){.skg .skg-row:has(.skg-remove){grid-template-columns:1fr 32px 32px auto}.skg-row{grid-template-columns:1fr 32px 32px}.skg-deps{grid-row:2;grid-column:1/-1}.skg-hint{bottom:14px;left:10px}.skg-hint.skg-prompt{max-width:calc(100% - 20px);bottom:55px}.skg-tools{right:10px;bottom:8px}}
+@container (max-width:465px){.skg-edge-tip{padding:0;margin:0;border:0}.skg-hint:has(.skg-edge-tip) .skg-check{display:none}}
+@container (max-width:350px){.skg .skg-row:has(.skg-remove){grid-template-columns:1fr 32px 32px}.skg-row .skg-remove{grid-column:1/-1;justify-self:end}.skg-hint{max-width:calc(100% - 168px)}.skg-hint:has(.skg-edge-tip) svg{display:none}.skg-hint.skg-prompt{flex-wrap:wrap}}
 `
 
 type ViewState = { positions: Map<string, Point>; zoom?: number; left: number; top: number }
@@ -337,13 +387,24 @@ export function renderGraph(
   select: (id: string) => void,
   edit: (stages: Stage[]) => void,
   fail: (message: string) => void,
+  remove?: Remove,
 ): void {
   const box = el('div', 'skg')
   root.replaceChildren(el('style', '', css), box)
   const key = root.dataset.graphKey
   const live = () => box.isConnected && root.contains(box) && key === root.dataset.graphKey
   const choose = (id: string) => {
-    if (live()) select(id)
+    if (!live()) return
+    const host = root.closest('main')
+    const focused = !list && box.contains(document.activeElement)
+    select(id)
+    // 选中阶段会同步重建整个工作流。仅恢复原画布焦点，不抢占表单或弹窗。
+    if (!focused || box.isConnected || !host?.isConnected || document.activeElement !== document.body) return
+    const next = Array.from(host.querySelectorAll<HTMLElement>('.skg-node.skg-chosen')).filter(
+      (node) => node.dataset.stage === id && node.closest('.skg')?.parentElement?.dataset.graphKey === key,
+    )
+    if (next.length === 1)
+      next[0].querySelector<HTMLButtonElement>('.skg-select')?.focus({ preventScroll: true })
   }
   const change: Change = (make) => {
     if (!live()) return
@@ -353,14 +414,22 @@ export function renderGraph(
       fail((e as Error).message)
     }
   }
-  if (list) return renderRows(box, stages, selected, choose, change)
+  const removeStage = remove
+    ? (id: string) => {
+        if (!live()) return
+        const { allowed, title } = stageRemoval(stages, id)
+        if (!allowed) return fail(title)
+        remove(id)
+      }
+    : undefined
+  if (list) return renderRows(box, stages, selected, choose, change, removeStage)
   let layout: ReturnType<typeof arrange>
   try {
     layout = arrange(stages)
   } catch (e) {
     const message = el('p', '', (e as Error).message + '。请检查阶段设置或修正前置依赖。')
     message.setAttribute('role', 'alert')
-    renderRows(box, stages, selected, choose, change)
+    renderRows(box, stages, selected, choose, change, removeStage)
     box.querySelector('.skg-list')!.prepend(message)
     return
   }
@@ -426,14 +495,19 @@ export function renderGraph(
     plane.querySelectorAll('.skg-active').forEach((n) => n.classList.remove('skg-active'))
     plane.querySelectorAll('.skg-port').forEach((n) => n.setAttribute('aria-pressed', 'false'))
     hint.classList.remove('skg-prompt')
-    hint.replaceChildren(icon('yes', 16), '依赖检查通过')
+    hint.replaceChildren(icon('yes', 16), el('span', 'skg-check', '依赖检查通过'))
+    if (stages.some((s) => s.deps.length)) hint.append(el('span', 'skg-edge-tip', '点击连线可移除依赖'))
     preview.removeAttribute('d')
   }
   function prompt(label: string, remove?: () => void) {
     hint.classList.add('skg-prompt')
     hint.replaceChildren(el('span', 'skg-cut', label))
     hint.title = label
-    if (remove) hint.append(button('移除这条依赖', '', remove, '移除依赖'))
+    if (remove) {
+      const detach = button('移除这条依赖', 'skg-detach', remove)
+      detach.append(icon('trash', 14), '移除依赖')
+      hint.append(detach)
+    }
     hint.append(button('取消', '', reset, '取消'))
   }
   function connect(id: string) {
@@ -467,7 +541,12 @@ export function renderGraph(
   const edges = stages.flatMap((s) =>
     s.deps.map((from) => {
       const title = names.get(from) + ' → ' + s.label
-      const g = svg('g', { tabindex: '0', role: 'button', 'aria-label': '编辑依赖 ' + title })
+      const g = svg('g', {
+        tabindex: '0',
+        role: 'button',
+        'aria-label': '编辑依赖 ' + title,
+        'aria-keyshortcuts': 'Delete Backspace',
+      })
       const stroke = svg('path')
       const hit = svg('path', { class: 'skg-hit' })
       const arrow = svg('path')
@@ -477,7 +556,7 @@ export function renderGraph(
       g.append(tip, stroke, arrow, hit)
       g.onclick = () => showEdge(g, from, s.id)
       g.onkeydown = (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
+        if (e.key === 'Enter' || e.key === ' ' || canvasDelete(e)) {
           e.preventDefault()
           showEdge(g, from, s.id)
         }
@@ -514,7 +593,21 @@ export function renderGraph(
     nodes.set(s.id, node)
     plane.append(node)
     main.onclick = () => connect(s.id)
+    if (removeStage) {
+      main.setAttribute('aria-keyshortcuts', 'Delete Backspace')
+      node.append(
+        deleteButton(stages, s.id, (id) => {
+          reset()
+          removeStage(id)
+        }),
+      )
+    }
     main.onkeydown = (e) => {
+      if (removeStage && canvasDelete(e)) {
+        if (armed || cancelDrag) return
+        reset()
+        return removeStage(s.id)
+      }
       if (!e.altKey || !e.key.startsWith('Arrow')) return
       e.preventDefault()
       const { x, y } = positions.get(s.id)!
@@ -538,7 +631,7 @@ export function renderGraph(
   let cancelDrag: (() => void) | undefined
   plane.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0 || !(e.target instanceof Element)) return
-    const handle = e.target.closest('button')
+    const handle = e.target.closest<HTMLButtonElement>('button.skg-select,button.skg-port')
     const id = handle?.closest<HTMLElement>('[data-stage]')?.dataset.stage
     if (!handle || !id || armed) return
     const port = handle.classList.contains('skg-port')

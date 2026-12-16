@@ -489,7 +489,7 @@ export function Workflow() {
       </Collapsible>
 
       <Text muted size="xs">
-        可在侧栏「阶段排序」拖动调整项目顺序。
+        可在工作台「配置中心 → 工作流编排 → 列表」拖动调整阶段顺序。
       </Text>
     </Stack>
   )

@@ -1,6 +1,6 @@
 # 首次使用与恢复
 
-只读询问先调 `{"op":"onboarding"}`。使用其他项目时传 `args.project`，指定版本再传 `args.iteration`。当前目标以返回的项目、根目录、迭代 ID 和版本为准。必要时 `read` 查完整清单。状态为 fresh、active、bound、skipped 或 done。优先处理 offer 中的原申请。已完成或跳过的用户无需重新走向导。没有 MCP 时，右栏叠层「迭代协作」与对勾「管理与验收」的概览都可进入，两处设置可重开。
+只读询问先调 `{"op":"onboarding"}`。使用其他项目时传 `args.project`，指定版本再传 `args.iteration`。当前目标以返回的项目、根目录、迭代 ID 和版本为准。必要时 `read` 查完整清单。状态为 fresh、active、bound、skipped 或 done。优先处理 offer 中的原申请。已完成或跳过的用户无需重新走向导。没有 MCP 时，点顶部标签栏「＋ → SprintKit」进入工作台。需要重开向导时，选「管理与验收 → 高级管理 → 首次使用向导」。
 
 所有写入均用当前 revision，先展示 preview，获得当次授权后附原 confirm 执行。一次确认不覆盖后面的提议、绑定或模型任务。修订冲突重读，断线先查原记录。以下 ID 均为占位字符串。
 
@@ -29,8 +29,8 @@
 {"op":"setup","revision":4,"args":{"action":"finish","project":"demo","iteration":"version-id","id":"exact-bot-id","proof":"roster-proof","verified":true,"fields":{"name.manager":"{version} 迭代总管"}}}
 ```
 
-明确跳过用 `setup` 的 skip，指定 project。首次无项目时省略 project。关闭当前页面仅保留已确认内容。完成后用户可点「进入迭代」，或点中间标签栏「＋ → SprintKit · 临时看板」。插件无法替用户展开右栏或直接定位未命名页。建立独立迭代总管与需求总管 Chat 须另行授权，见 [统一初始化](initialize.md)。阶段由需求总管按需派发、保留，见 [会话生命周期](sessions.md)。
+明确跳过用 `setup` 的 skip，指定 project。首次无项目时省略 project。关闭当前页面仅保留已确认内容。完成后用户可点「进入迭代」，或切回工作台「看板」。选中需求后从右侧 SprintKit 查看资料并处理验收。插件无法替用户展开右栏或直接定位未命名页。建立独立迭代总管与需求总管 Chat 须另行授权，见 [统一初始化](initialize.md)。阶段由需求总管按需派发、保留，见 [会话生命周期](sessions.md)。
 
 ## MCP 自动接入
 
-安装、批准并启用插件后，Orca 自动登记 SprintKit MCP。向导中的本机开关独立确认，跳过不改变设置。先从配置中心偏好核对注册、就绪和客户端状态，再在 Orca 设置中的 MCP 服务器查看「来自插件」，确认目标智能体和工作区。不要重复添加服务器、自动启用或代用户选择范围。连接状态无法证明原会话身份。掉线后先查原记录，不重放写操作。
+安装、批准并启用插件后，Orca 自动登记 SprintKit MCP。向导中的本机开关独立确认，跳过不改变设置。先到「Orca 设置 → MCP 服务器 → 来自插件」核对分发范围，再按需要由用户确认本机开关。在工作台「配置中心 → 偏好设置 → 本机 MCP」核对注册、就绪和客户端状态。macOS 或 Linux 上的短启动命令需要 `/bin/sh`、系统 `sha256sum` 或 `shasum` 和 Node.js 22.13 以上。若引导文件尚未就绪，请先打开工作台。此前只拿到空工具列表的会话需要在桥接就绪后重开。不要重复添加服务器、自动启用或代用户选择范围。连接状态无法证明原会话身份。掉线后先查原记录，不重放写操作。

@@ -2,6 +2,7 @@ import type { Args, Catalog, RecordMap, ReportName, Template } from './domain.ts
 import { formatName, nameLabels, presets, reportLabels, shortTitle, safe, type Stage } from './settings.ts'
 import { render, reportView, validateTemplate } from './reports.ts'
 import { formStyle } from './center-forms-style.ts'
+import { svg } from './center-ui.ts'
 
 export interface FormContext {
   values: Args
@@ -12,6 +13,7 @@ export interface FormContext {
   restore: (keys: string[]) => void
   discover: () => void
   preset: (name: string) => void
+  removePreset?: (name: string) => void
   saveAs: () => void
   transfer: (op: 'import' | 'export', bundle?: unknown) => void
   fail: (message: string) => void
@@ -577,6 +579,9 @@ const presetLabels: RecordMap = {
   'Fullstack + Matt': '结合 Matt 的规格、拆票、实现与评审技能。',
 }
 
+export function canRemovePreset(saved: Record<string, Args>, name: string) {
+  return Object.hasOwn(saved, name) && !Object.hasOwn(presets, name)
+}
 function library(ctx: FormContext) {
   const file = el('input', '')
   file.type = 'file'
@@ -604,13 +609,25 @@ function library(ctx: FormContext) {
       'cf-grid',
       ...Object.entries(items).map(([name, values]) => {
         const stages = Array.isArray(values.stages) ? (values.stages as Stage[]).filter((s) => s.enabled) : []
+        const controls = box(
+          'cf-row',
+          action('预览应用', () => ctx.preset(name), 'cf-small'),
+        )
+        if (!builtin && ctx.removePreset && canRemovePreset(ctx.saved, name)) {
+          const remove = action(
+            '删除预设',
+            () => {
+              if (remove.isConnected && canRemovePreset(ctx.saved, name)) ctx.removePreset?.(name)
+            },
+            'cf-small cf-delete-preset',
+          )
+          remove.setAttribute('aria-label', '删除预设「' + name + '」')
+          remove.insertAdjacentHTML('afterbegin', svg('trash', 15))
+          controls.append(remove)
+        }
         const card = box(
           'cf-card cf-stack-sm',
-          box(
-            'cf-between',
-            el('h3', '', name),
-            action('预览应用', () => ctx.preset(name), 'cf-small'),
-          ),
+          box('cf-between', el('h3', '', name), controls),
           note(builtin ? presetLabels[name] : '个人保存 · ' + Object.keys(values).length + ' 项配置'),
         )
         if (stages.length) {

@@ -895,6 +895,17 @@ export class Core {
             await refreshProject(s, p)
           break
         }
+        case 'deletePreset': {
+          const name = str(a.name, '预设名')
+          ensure(
+            origin === 'panel' && !a.once && !Object.hasOwn(presets, name) && Object.hasOwn(s.saved, name),
+            '只能在工作台删除自己保存的预设',
+          )
+          detail = '删除本机预设「' + name + '」。已应用到项目、迭代和需求的配置与执行记录均会保留。'
+          proof = hash(s.saved[name])
+          delete s.saved[name]
+          break
+        }
         case 'savePreset': {
           const name = str(a.name, '模板名')
           ensure(
@@ -1112,7 +1123,7 @@ export class Core {
               a.ticket === t.id &&
               !a.once &&
               !a.level,
-            '请在管理与验收面板明确选择原需求和阶段',
+            '请在工作台的「管理与验收」面板明确选择原需求和阶段',
           )
           const owner = s.management[t.id].manager
           ensure(owner && i.workspace && i.selector, '请先绑定原工作区和需求总管')

@@ -41,4 +41,6 @@ skillDirectory 只检查用户指定目录的技能文件；installedSkills 查�
 
 ## 配置中心
 
-从标签栏「＋ → SprintKit · 配置中心」选择范围。config.fields 支持 browser、replyStyle、taskSource、autoBoard 和 roleDuration。期限值为 once、day、week、iteration、manual。命名、阶段、预设使用原配置协议。role.<阶段标识>.independent 为 false 的阶段须在管理面板手工登记证据，不自动派工。授权和撤销只经面板本人确认，修改默认期限不续权。版本入口文件仅在用户批准的本机工作区内创建，不覆盖已有内容。
+从顶部「＋ → SprintKit → 配置中心」选择范围。config.fields 支持 browser、replyStyle、taskSource、autoBoard 和 roleDuration。期限值为 once、day、week、iteration、manual。命名、阶段、预设使用原配置协议。role.<阶段标识>.independent 为 false 的阶段须在工作台「管理与验收 → 对应需求 → 阶段与会话」手工登记证据，不自动派工。授权和撤销只经面板本人确认，修改默认期限不续权。版本入口文件仅在用户批准的本机工作区内创建，不覆盖已有内容。
+
+在「工作流编排 → 列表」排序，依赖关系由前置阶段决定。移除连线只解除依赖。删除阶段前要核对后续阶段如何继承原前置依赖，确认草稿后还要预览保存。至少保留一个阶段。删除本机自定义预设请由用户在「预设库 → 我的预设」核对并确认，已应用的配置不受影响。

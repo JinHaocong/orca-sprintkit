@@ -1,4 +1,5 @@
 import type { BoardView, Card, Step } from './board-model.ts'
+import { mountManagement } from './management-frame.ts'
 import { connectDetail } from './center-detail.ts'
 import type { Catalog, Args } from './domain.ts'
 import { invitation, wizardFrame } from './wizard-frame.ts'
@@ -34,12 +35,11 @@ const wizard = wizardFrame(root, async (enter, w) => {
     apply(await pick(next, ''))
   } else await refresh()
 })
-const tabs = ['概览', '迭代', '流程', '设置']
+const tabs = ['概览', '迭代', '阶段', '设置']
 const separator = '<div class="sep"></div>'
 const more = btn('more', icon(60028, 18), '', '更多操作')
 const openBoard = btn('launch', '打开看板 ↗', 'tinted')
-const guide =
-  '<p>从标签栏「＋ → SprintKit · 配置中心」管理工作流、命名、模板和偏好。建立总管、派工与验收在右侧对勾「管理与验收」。</p>'
+const guide = '<p>标签栏「＋ → SprintKit」打开完整工作台，集中管理项目、迭代和工作流。</p>'
 const labels: Record<string, string> = {
   codex: 'Codex',
   high: '高 · high',
@@ -156,11 +156,11 @@ function detail(t: Card) {
       )
     : t.manager
       ? btn('manager', icon(60103, 17) + '打开需求总管' + icon(60060), 'action primary')
-      : btn('steps', '查看执行与验收方式' + icon(60060), 'action primary')
+      : ''
   return `<div class="asideTitle">${tag(t)}${space}${more}${btn('back', icon(60022, 17), '', '返回概览')}</div>
  <h2>${esc(t.title)}</h2>
  <div class="tags">${links || btn('more', icon(60181, 14) + '登记资料')}</div>
- ${separator}${timeline(t)}${s ? separator + configuration(s) : ''}${session}`
+ ${separator}${timeline(t)}${s ? separator + configuration(s) : ''}${btn('steps', '处理需求与验收' + icon(60060), 'action' + (session ? '' : ' primary'))}${session}`
 }
 function overview(v: BoardView) {
   return `<div class="stack"><div class="line"><strong class="cut">${esc(v.version)}</strong>${openBoard}</div><p>${esc(v.projectName)} · 已验收 ${v.accepted} / ${v.tickets.length} 项需求</p>
@@ -200,16 +200,16 @@ function page(v: BoardView) {
       header +
       invitation(v.guide, true) +
       `<div class="stack"><h2>看板入口</h2><p>${esc(v.projectName + ' · ' + v.version)}</p>
- <p>临时查看可点标签栏「＋ → SprintKit · 临时看板」，无需保存。打开现有标签可点卡片恢复联动。</p>
+ <p>临时查看可点标签栏「＋ → SprintKit」，无需保存。打开现有标签可点卡片恢复联动。</p>
  <p>在配置中心开启自动绑定，或下方直接创建本迭代的入口。也可另存后手动绑定。仅保存版本指纹。</p>
  ${v.workspace && !v.path ? btn('autoBoard', '创建并绑定看板入口', 'action main') : ''}
  ${btn('export', '另存为入口文件', 'action')}${btn('bind', v.path ? '修改或取消绑定' : '绑定已有入口', 'action')}<p>${esc(v.path || '尚未绑定')}</p>
  ${openBoard}<p>命令面板 → SprintKit · 打开看板<br>默认快捷键 Mod + Alt + Shift + B</p>${guide}</div>`
     )
-  if (tab === '流程')
+  if (tab === '阶段')
     return (
       header +
-      `<div class="stack"><h2>${esc(t?.title || '执行流程')}</h2>${t ? timeline(t) : '<p>先从概览选择需求。右栏分支图标可调整阶段排序。</p>'}${guide}</div>`
+      `<div class="stack"><h2>${esc(t?.title || '执行流程')}</h2>${t ? timeline(t) : '<p>先从概览选择需求。工作台「配置中心 → 工作流编排 → 列表」可调整阶段顺序。</p>'}${guide}</div>`
     )
   return header + (t ? detail(t) : invitation(v.guide) + overview(v))
 }
@@ -259,6 +259,7 @@ function apply(next: BoardView) {
   }
   view = next
   draw()
+  followSelection?.(next)
 }
 async function refresh(selection = false) {
   if (dirty()) {
@@ -336,7 +337,7 @@ function moreOptions(v: BoardView, t: Card) {
   popup(
     '需求详情',
     `<p>${esc([v.projectName, v.version, t.number, t.owner, t.step].join(' · '))}</p>${t.question ? `<p>待我确认　${esc(t.question)}</p>` : ''}${btn('question', '编辑待确认问题', 'item')}${btn('reference', '登记资料链接', 'item')}
- <p>${esc(t.evidence.join(' / ') || '暂无验收证据')}</p>${openBoard}${guide}`,
+ <p>${esc(t.evidence.join(' / ') || '暂无验收证据')}</p>${btn('steps', '处理需求与验收', 'item')}${openBoard}${guide}`,
   )
 }
 root.onchange = (event) => {
@@ -416,7 +417,8 @@ actions(async (action, value) => {
       save(v, t!, s!)
       return
     case 'steps':
-      popup('执行与验收', guide)
+      close()
+      if (t) processTicket(v, t)
       return
     case 'more':
       moreOptions(v, t!)
@@ -465,7 +467,8 @@ actions(async (action, value) => {
       period(v, refresh)
       return
     case 'export': {
-      if (!v.workspace) throw Error('请先在「管理与验收」绑定本机版本工作区，或使用临时看板。')
+      if (!v.workspace)
+        throw Error('请先在工作台「迭代管理」绑定本机版本工作区，或直接从「＋ → SprintKit」查看看板。')
       if (!orca.files) throw Error('请使用 Orca 桌面端隔离面板中的另存为')
       const result = await orca.files.saveAs({
         suggestedName: 'SprintKit-' + v.bookmark.slice(-10) + '.sprintkit-board',
@@ -501,5 +504,68 @@ orca.plugin.on('changed', ({ revision }) => {
   if (!view || revision > view.revision) void refresh().catch(fail)
 })
 orca.plugin.on('selection', () => void refresh(true).catch(fail))
-connectDetail(root, () => !dirty() && !wizard.active() && !document.querySelector('dialog[open]'))
+let releaseTicket: (() => boolean) | undefined
+let followSelection: ((v: BoardView) => void) | undefined
+function processTicket(v: BoardView, t: Card) {
+  if (releaseTicket) return
+  if (v.current !== v.iteration) {
+    dialogAction('先切换至该需求的迭代', v, 'select', { project: v.project, iteration: v.iteration })
+    return
+  }
+  const panel = document.createElement('section')
+  const back = document.createElement('button')
+  back.className = 'action'
+  back.textContent = '← 返回需求详情'
+  back.style.margin = '12px'
+  back.type = 'button'
+  const holder = document.createElement('div')
+  panel.append(back, holder)
+  root.hidden = true
+  root.style.display = 'none'
+  root.after(panel)
+  const leave = () => {
+    manager.dispose()
+    panel.remove()
+    root.hidden = false
+    root.style.removeProperty('display')
+    releaseTicket = undefined
+    followSelection = undefined
+    void refresh(true).catch(fail)
+  }
+  const manager = mountManagement(holder, () => {}, true)
+  releaseTicket = () => {
+    if (manager.dirty() || manager.busy()) return false
+    leave()
+    return true
+  }
+  followSelection = (next) => {
+    if (next.ticket === t.id && next.iteration === v.iteration) {
+      back.textContent = '← 返回需求详情'
+      return
+    }
+    if (!manager.dirty() && !manager.busy()) return leave()
+    back.textContent = '← 返回新选择 · 当前仍在编辑原需求'
+  }
+  back.onclick = () => {
+    if (manager.busy()) return
+    if (!manager.dirty()) return leave()
+    const dialog = popup(
+      '放弃未保存的输入？',
+      '<p>已保存的记录不受影响。</p><button type="button" class="action" id="drop-edit">放弃并返回</button>',
+    )
+    dialog.querySelector<HTMLButtonElement>('#drop-edit')!.onclick = () => {
+      close()
+      leave()
+    }
+  }
+  manager.show('管理与验收', t.id)
+}
+connectDetail(
+  root,
+  () =>
+    !dirty() &&
+    !wizard.active() &&
+    !document.querySelector('dialog[open]') &&
+    (!releaseTicket || releaseTicket()),
+)
 void refresh().catch(fail)

@@ -63,7 +63,7 @@ export function settingsText(values: Record<string, unknown>) {
   return Object.entries(values)
     .map(
       ([k, v]) =>
-        k +
+        (k === 'stages' ? '阶段' : k === 'workflow' ? '工作流' : k) +
         ' · ' +
         (v === null
           ? '恢复继承'

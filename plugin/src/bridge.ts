@@ -39,7 +39,7 @@ async function alive(path: string): Promise<boolean> {
 /** 本机进程间通信。目录权限隔离其他系统账户，不监听网络端口。 */
 export class Bridge {
   private server?: Server
-  private location: string
+  readonly location: string
   constructor(location = join(homedir(), '.sprintkit')) {
     this.location = location
   }

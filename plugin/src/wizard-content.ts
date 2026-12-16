@@ -188,7 +188,7 @@ function projects(w: Wizard): Control[] {
     if (workspaces && !workspaces.length) result.push(text('未发现匹配的本机工作区。'))
   }
   result.push(
-    text('可先只登记版本。新建工作区、建立总管需要在「管理与验收 → 迭代」另行确认。'),
+    text('可先只登记版本。新建工作区、建立总管需要在工作台「迭代管理」另行确认。'),
     action('entry', i && s.current === i.id && !f.workspace ? '下一步 · 核对管家' : '预览版本入口', true),
   )
   return result
@@ -208,7 +208,7 @@ function bots(w: Wizard): Control[] {
   if (legacy)
     r.push(warn('旧版全局记录 ' + (legacy.id || legacy.status) + ' 未标明项目。保留原记录，请单独核对。'))
   if (s.pending.some((x) => x.key === 'bot'))
-    r.push(warn('旧版申请结果待核对。请在「管理与验收 → 设置 → 偏好 → 本机集成与恢复」核实原记录。'))
+    r.push(warn('旧版申请结果待核对。请在「管理与验收 → 高级管理 → 本机集成与恢复」核实原记录。'))
   if (old?.id) {
     r.push(text('原记录 · ' + old.status + ' · ' + old.id))
     if (roster && !bound) r.push(warn('本机列表已找不到原 ID。核实失效后可另选新 ID，旧记录留档。'))
@@ -376,9 +376,9 @@ export function controls(w: Wizard): Control[] {
           '\n' +
           (bot?.id ? bot.status + ' · ' + bot.id : '未绑定管家，可稍后在设置中继续'),
       ),
-      text('已保存。打开标签栏「＋ → SprintKit · 临时看板」即可登记需求。'),
+      text('已保存。在「＋ → SprintKit」的看板中可以登记需求。'),
       text(
-        '需要建立迭代总管时，请到右栏对勾「管理与验收 → 迭代 → 初始化或继续交接」单独确认。此次设置没有派工。',
+        '需要建立迭代总管时，请到工作台「迭代管理 → 初始化或继续交接」单独确认。此次设置没有派工。',
       ),
       ...bridgeControls(w),
       action('enter', '进入迭代', true),

@@ -2,7 +2,20 @@ import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { tmpdir } from 'node:os'
-import { base, bundle, version, root, dist, run, plugin, testCount, report, digest, orca } from './common.mjs'
+import {
+  base,
+  bundle,
+  version,
+  root,
+  dist,
+  run,
+  plugin,
+  testCount,
+  report,
+  digest,
+  orca,
+  withComponentHarness,
+} from './common.mjs'
 
 const tests = (dir) =>
   run(
@@ -24,6 +37,9 @@ function verifyHashes(folder) {
   }
   return list.length
 }
+function formScenarios(dir) {
+  return withComponentHarness(dir, (scratch) => plugin('check', 'plugin', scratch).data.panels)
+}
 function native(dir, label) {
   const { data: validation } = plugin('validate', 'plugin', dir)
   const { data: inspection } = plugin('inspect', 'plugin', dir)
@@ -43,15 +59,21 @@ function native(dir, label) {
   assert.equal(inspection.plugin.needsApproval, true)
   assert.equal(inspection.plugin.version, version)
   const { data: checks } = plugin('check', 'plugin', dir)
-  assert.deepEqual(checks.editors.map((x) => x.editor).sort(), ['board', 'center'])
+  assert.deepEqual(checks.editors.map((x) => x.editor).sort(), ['center', 'workbench'])
+  for (const kind of ['panels', 'newFiles']) {
+    assert.deepEqual(
+      inspection.plugin.grants.contributions.filter((x) => x.kind === kind).map((x) => x.name),
+      ['SprintKit'],
+    )
+  }
   for (const editor of checks.editors) {
     assert.deepEqual(editor.issues, [])
     assert.deepEqual(editor.warnings, [])
   }
-  assert.equal(checks.editors[0].editor, 'board')
+  assert.equal(checks.editors[0].editor, 'workbench')
   assert.deepEqual(checks.editors[0].issues, [])
   assert.deepEqual(checks.editors[0].warnings, [])
-  const panels = checks.panels.map(({ scenario, summary, issues, warnings, tree }) => {
+  const panels = formScenarios(dir).map(({ scenario, summary, issues, warnings, tree }) => {
     assert.deepEqual(issues, [])
     assert.deepEqual(warnings, [])
     const state = JSON.stringify(tree)
@@ -105,9 +127,18 @@ run(process.execPath, [
   'tests/onboarding.test.ts',
   'tests/roles.test.ts',
   ...readdirSync(join(root, 'tests'))
-    .filter((x) => /^(?:center|access|theme|auto-board|manual-stage|mcp).*\.test\.ts$/.test(x))
+    .filter((x) =>
+      /^(?:center|access|theme|auto-board|manual-stage|management-frame|workbench|workflow-guard|mcp).*\.test\.ts$/.test(
+        x,
+      ),
+    )
     .map((x) => 'tests/' + x),
   'plugin/.orca/types/orca-worker/index.d.ts',
+  'plugin/.orca/types/orca/index.d.ts',
+  'plugin/.orca/types/orca-services/index.d.ts',
+  'plugin/.orca/types/orca-host/index.d.ts',
+  'plugin/.orca/types/orca-frame/index.d.ts',
+  'plugin/src/protocol.ts',
 ])
 console.log('类型检查通过')
 const core = tests(root)
@@ -155,11 +186,9 @@ try {
   assert.ok(github.valid && githubInspect.plugin.needsApproval)
   assert.equal(githubInspect.plugin.version, version)
   assert.deepEqual(githubInspect.plugin.grants, original.plugin.grants)
-  assert.ok(
-    replay.panels.length >= 15 && replay.panels.every((row) => !row.issues.length && !row.warnings.length),
-  )
-  assert.equal(replay.editors[0].editor, 'board')
-  assert.deepEqual(replay.editors.map((x) => x.editor).sort(), ['board', 'center'])
+  assert.equal(replay.panels.length, 0)
+  assert.equal(replay.editors[0].editor, 'workbench')
+  assert.deepEqual(replay.editors.map((x) => x.editor).sort(), ['center', 'workbench'])
   for (const editor of replay.editors) {
     assert.deepEqual(editor.issues, [])
     assert.deepEqual(editor.warnings, [])
@@ -170,7 +199,7 @@ try {
     version,
     valid: github.valid,
     contentHash: githubInspect.contentHash,
-    scenarios: replay.panels.map((row) => row.scenario),
+    editors: replay.editors.map((x) => x.editor),
     source: 'clean archive root',
     published: false,
   })
@@ -240,6 +269,7 @@ try {
     editorStaticCheck: unpacked.editors[0],
     editors: unpacked.editors,
     approvalRequired: true,
+    componentHarness: '临时组件清单独立验证原始 TSX 表单。正式入口的 HTML 联动另行验证。',
     liveHost: false,
     archives: readFileSync(join(dist, 'SHA256SUMS'), 'utf8').trim().split('\n'),
     mcp: {

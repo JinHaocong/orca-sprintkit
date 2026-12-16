@@ -1,5 +1,5 @@
 import { assert, test, mountWorker, mockHost } from 'orca/testing'
-import * as main from './worker'
+import * as main from './test-worker.ts'
 import type { Answer } from './state.ts'
 
 test('版本化配置预览、冲突与重启', async () => {

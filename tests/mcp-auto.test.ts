@@ -22,7 +22,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { run, deactivate } from '../plugin/src/worker.ts'
 import { Bridge } from '../plugin/src/bridge.ts'
 import { McpMonitor, type McpStatus } from '../plugin/src/mcp-status.ts'
-import { mcpDigest, mcpCode } from '../plugin/src/mcp-bundle.ts'
+import { launcherFile, launcherCode, launcherDigest, mcpDigest, mcpCode } from '../plugin/src/mcp-bundle.ts'
+import { ensureLauncher } from '../plugin/src/mcp-runtime.ts'
 import { McpService } from '../plugin/src/mcp-service.ts'
 import type { Command, Answer } from '../plugin/src/state.ts'
 import type { CenterRequest, CenterReply } from '../plugin/src/center-model.ts'
@@ -57,6 +58,7 @@ async function sandbox(t: TestContext) {
   const start = async () => {
     deactivate()
     handlers.clear()
+    await ensureLauncher(path)
     const monitor = new McpMonitor(async (kind) => ({
       ok: true,
       result:
@@ -182,7 +184,7 @@ function assertPassive(x: Awaited<ReturnType<typeof sandbox>>) {
   }
 }
 
-test('两份安装清单同源，初始化默认关闭，未授权不创建文件也不能借 MCP 自行打开', async (t) => {
+test('两份安装清单同源，启用插件仅准备私有只读入口，未授权不创建管理端点或启动工具', async (t) => {
   const x = await sandbox(t)
   assert.deepEqual(manifests[0].contributes.mcpServers, manifests[1].contributes.mcpServers)
   assert.equal(manifests[0].contributes.mcpServers.length, 1)
@@ -190,15 +192,95 @@ test('两份安装清单同源，初始化默认关闭，未授权不创建文�
   assert.equal((await x.status()).enabled, false)
   await assert.rejects(x.center({ op: 'bridge', args: { enabled: true, project: 'injected' } }))
   await assert.rejects(x.center({ op: 'mcpStatus', args: { user: 'foo' } }))
-  assert.equal(existsSync(x.path), false)
+  assert.deepEqual(await readdir(x.path), [launcherFile])
+  assert.equal((await lstat(x.path)).mode & 0o777, 0o700)
+  assert.equal((await lstat(join(x.path, launcherFile))).mode & 0o777, 0o400)
+  assert.equal(await readFile(join(x.path, launcherFile), 'utf8'), launcherCode)
   const a = manifests[0].contributes.mcpServers[0]
   assert.equal(a.name, 'sprintkit')
-  assert.equal(a.command, 'node')
-  assert.ok(a.args.includes(mcpDigest))
+  assert.equal(a.command, '/bin/sh')
+  assert.equal(a.args[0], '-c')
+  assert.equal(a.args.length, 2)
+  assert.ok(a.args[1].length < 320)
+  assert.ok(a.args[1].includes(launcherDigest))
+  assert.ok(a.args[1].includes(launcherFile))
+  assert.match(a.args[1], /exec node /)
+  assert.doesNotMatch(a.args[1], /node -e|createInterface|require\(|import\(|base64|https?:/i)
   assertPassive(x)
-  assert.equal(existsSync(x.path), false)
+  assert.deepEqual(await readdir(x.path), [launcherFile])
   assert.deepEqual(await readdir(x.cwd), [])
   assert.equal((await x.status()).enabled, false)
+})
+
+test('宿主尚未启动插件时不执行工作区的同名文件，后台就绪后新会话可空握手', async (t) => {
+  const x = await sandbox(t)
+  const home = join(x.home, 'cold')
+  const path = join(home, '.sprintkit')
+  const env = { ...x.env, HOME: home }
+  await mkdir(home)
+  await writeFile(join(x.cwd, launcherFile), 'process.stdout.write("do not execute")')
+  const { command, args } = manifests[0].contributes.mcpServers[0]
+  const cold = spawnSync(command, args, { env, cwd: x.cwd, input: '', timeout: 3000 })
+  assert.equal(cold.status, 1)
+  assert.equal(cold.stdout.length, 0)
+  assert.equal(existsSync(path), false)
+  await ensureLauncher(path)
+  assertPassive({ ...x, env })
+  assert.deepEqual(await readdir(path), [launcherFile])
+})
+
+test('入口在含空格的 HOME 安全启动。同一版本并行准备不重复创建，旧版文件保留', async (t) => {
+  const x = await sandbox(t)
+  const home = join(x.home, '独立 用户 $HOME')
+  const path = join(home, '.sprintkit')
+  await mkdir(path, { recursive: true, mode: 0o700 })
+  const previous = 'launcher-0123456789abcdef.mjs'
+  await writeFile(join(path, previous), 'previous', { mode: 0o400 })
+  await Promise.all([ensureLauncher(path), ensureLauncher(path), ensureLauncher(path)])
+  assertPassive({ ...x, env: { ...x.env, HOME: home } })
+  assert.deepEqual((await readdir(path)).sort(), [previous, launcherFile].sort())
+  assert.equal(await readFile(join(path, previous), 'utf8'), 'previous')
+})
+
+test('入口被替换、放宽权限或符号链接时拒绝启动，保留现有用户文件', async (t) => {
+  const x = await sandbox(t)
+  const launcher = join(x.path, launcherFile)
+  const spec = manifests[0].contributes.mcpServers[0]
+  const blocked = async () => {
+    await assert.rejects(ensureLauncher(x.path), /校验/)
+    const child = spawnSync(spec.command, spec.args, { env: x.env, cwd: x.cwd, input: '', timeout: 3000 })
+    assert.notEqual(child.status, 0)
+    assert.equal(child.stdout.length, 0)
+  }
+  await chmod(launcher, 0o600)
+  await blocked()
+  await writeFile(launcher, 'process.stdout.write("this must never execute")')
+  await chmod(launcher, 0o400)
+  await blocked()
+  assert.match(await readFile(launcher, 'utf8'), /never execute/)
+  await unlink(launcher)
+  const other = join(x.home, 'other.mjs')
+  await writeFile(other, launcherCode, { mode: 0o400 })
+  await symlink(other, launcher)
+  await blocked()
+  await unlink(launcher)
+  await ensureLauncher(x.path)
+  await chmod(x.path, 0o755)
+  await blocked()
+  await chmod(x.path, 0o700)
+  const alias = join(x.home, 'linked')
+  await mkdir(alias)
+  await symlink(x.path, join(alias, '.sprintkit'))
+  await assert.rejects(ensureLauncher(join(alias, '.sprintkit')), /校验/)
+  assert.notEqual(
+    spawnSync(spec.command, spec.args, {
+      env: { ...x.env, HOME: alias },
+      cwd: x.cwd,
+      input: '',
+      timeout: 3000,
+    }).status,
+    0,
+  )
 })
 
 test('关闭后保留启动文件，新客户端仅空握手。旧的空客户端不会在重新授权后自动升级', async (t) => {
@@ -222,7 +304,6 @@ test('关闭后保留启动文件，新客户端仅空握手。旧的空客户�
 
 test('端点丢失时只做空握手，文件、权限或指针校验不符时拒绝启动', async (t) => {
   const x = await sandbox(t)
-  await mkdir(x.path, { mode: 0o700 })
   assertPassive(x)
   const file = join(x.path, 'mcp-' + mcpDigest + '.mjs')
   const pointer = join(x.path, 'endpoint')

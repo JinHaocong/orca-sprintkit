@@ -49,6 +49,7 @@ const inputs: Record<string, string> = {
   targets: 'targets provider',
   config: 'fields preset bundle',
   savePreset: 'fields name',
+  deletePreset: 'name',
   import: 'source owner pages snapshot eventId version handoff',
   file: 'path handoff',
   scope: 'scope eventId handoff',

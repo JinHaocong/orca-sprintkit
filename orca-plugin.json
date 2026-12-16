@@ -2,9 +2,9 @@
   "manifestVersion": 2,
   "id": "sprintkit",
   "name": "SprintKit · 迭代协作",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "license": "MIT",
-  "description": "在看板跟进需求、阻塞和验收，在配置中心连线编排阶段、选择智能体与模型。分工和文档只需贴链接，按需启用 MCP 在对话中协作。",
+  "description": "从一个工作台管理看板、项目、迭代和工作流，在右侧查看当前需求、处理阻塞与验收。",
   "icon": "plugin/assets/sprintkit-icon.png",
   "cover": {
     "path": "plugin/assets/sprintkit-cover.jpg",
@@ -42,25 +42,15 @@
     "panels": [
       {
         "id": "sprintkit",
-        "title": "SprintKit · 迭代协作",
-        "icon": "layers",
+        "title": "SprintKit",
+        "icon": {
+          "path": "M2 8 L12 2 L22 8 L12 14 Z M2 13 L9 17.2 M2 17.7 L9 21.9 M13 18 L16.2 21.2 L22 14.8",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
         "entry": "plugin/src/inspector.ts",
         "ui": "html",
         "whenHidden": "keep"
-      },
-      {
-        "id": "management",
-        "title": "SprintKit · 管理与验收",
-        "icon": "check",
-        "entry": "plugin/src/panel.tsx",
-        "ui": "components"
-      },
-      {
-        "id": "sort",
-        "title": "SprintKit · 阶段排序",
-        "icon": "branch",
-        "entry": "plugin/src/sort.html",
-        "ui": "html"
       }
     ],
     "statusBarItems": [
@@ -68,40 +58,38 @@
         "id": "progress",
         "text": "SprintKit",
         "icon": "layers",
-        "tooltip": "打开迭代看板",
+        "tooltip": "SprintKit · 返回迭代看板",
         "command": "openBoard"
       }
     ],
     "customEditors": [
       {
-        "id": "board",
-        "title": "SprintKit · 迭代看板",
+        "id": "workbench",
+        "title": "SprintKit",
         "extensions": [
           ".sprintkit-board"
         ],
-        "entry": "plugin/src/board.ts",
-        "frame": "isolated"
+        "entry": "plugin/src/workbench.ts",
+        "frame": "isolated",
+        "icon": "plugin/assets/sprintkit-mark.png"
       },
       {
         "id": "center",
-        "title": "SprintKit · 配置中心",
+        "title": "SprintKit",
         "extensions": [
           ".sprintkit-config"
         ],
-        "entry": "plugin/src/center.ts",
-        "frame": "isolated"
+        "entry": "plugin/src/legacy-config.ts",
+        "frame": "isolated",
+        "icon": "plugin/assets/sprintkit-mark.png"
       }
     ],
     "newFiles": [
       {
         "id": "board",
-        "title": "SprintKit · 临时看板",
-        "extension": ".sprintkit-board"
-      },
-      {
-        "id": "center",
-        "title": "SprintKit · 配置中心",
-        "extension": ".sprintkit-config"
+        "title": "SprintKit",
+        "extension": ".sprintkit-board",
+        "icon": "plugin/assets/sprintkit-mark.png"
       }
     ],
     "commands": [
@@ -119,12 +107,10 @@
     "mcpServers": [
       {
         "name": "sprintkit",
-        "command": "node",
+        "command": "/bin/sh",
         "args": [
-          "--input-type=commonjs",
-          "-e",
-          "const fs = require('node:fs'), path = require('node:path'); const dir = path.join(require('node:os').homedir(), '.sprintkit'); const hash = process.argv[1], file = path.join(dir, 'mcp-' + hash + '.mjs'); function passive() { const lines = require('node:readline').createInterface({input:process.stdin}); lines.on('line', line => { const out = {jsonrpc:'2.0', id:null}; try { const {id,method,params} = JSON.parse(line); if (id === undefined) return; if (id !== null && typeof id !== 'string' && typeof id !== 'number') throw Error(); out.id = id; if (method === 'initialize') { const v = params?.protocolVersion; out.result = {protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(v) ? v : '2025-06-18', capabilities:{tools:{}}, serverInfo:{name:'sprintkit',version:\"2.1.0\"}}; } else if (method === 'tools/list') out.result = {tools:[]}; else if (method === 'ping') out.result = {}; else out.error = {code:-32601, message:'SprintKit 本机桥接未就绪，请确认授权后重新打开会话。'}; } catch { out.error = {code:-32700, message:'JSON 无效'}; } process.stdout.write(JSON.stringify(out) + '\\n'); }); } const info = p => fs.lstatSync(p, {throwIfNoEntry:false}); const privateEntry = s => s.uid === process.getuid?.() && !(s.mode & 0o077); async function launch() { if (!process.getuid) return passive(); const d = info(dir); if (!d) return passive(); if (!d.isDirectory() || !privateEntry(d)) throw Error(); const f = info(file); if (!f) return passive(); if (!f.isFile() || f.size > 524288 || !privateEntry(f)) throw Error(); if (require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== hash) throw Error(); const pointer = path.join(dir,'endpoint'), p = info(pointer); if (!p) return passive(); if (!p.isFile() || !privateEntry(p) || p.size !== 16) throw Error(); const name = fs.readFileSync(pointer,'utf8'); if (!/^ipc-[a-f0-9]{8}-[a-f0-9]{3}$/.test(name)) throw Error(); const address = path.join(dir,name), s = info(address); if (!s) return passive(); if (!s.isSocket() || s.uid !== process.getuid()) throw Error(); const online = await new Promise(resolve => { const c = require('node:net').createConnection(address); const finish = ok => {c.destroy(); resolve(ok)}; c.setTimeout(800, () => finish(false)).once('error', () => finish(false)).once('connect', () => finish(true)); }); if (!online) return passive(); await import(require('node:url').pathToFileURL(file).href); } launch().catch(() => { console.error('SprintKit MCP 启动校验失败，请检查本机权限、Node 版本和配置中心。'); process.exitCode = 1 });",
-          "84027458deea10fedc416e283c36214fb8625a284ac07e6e290f3bd7e78e36a4"
+          "-c",
+          "file=\"${HOME:?}/.sprintkit/launcher-763cc9bc5c3817c8.mjs\" && [ -f \"$file\" ] && [ ! -L \"$file\" ] && hash=$(command -p sha256sum <\"$file\" 2>/dev/null || command -p shasum -a 256 <\"$file\") && [ \"$hash\" = \"763cc9bc5c3817c8a2983da20e1433a44e9884cb6f4bcd0de9c827efaa296c2a  -\" ] && exec node \"$file\""
         ]
       }
     ]

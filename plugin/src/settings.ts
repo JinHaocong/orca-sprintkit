@@ -293,6 +293,13 @@ export function validate(fields: Args) {
     }
   }
 }
+export class MissingStage extends Error {
+  id: string
+  constructor(id: string) {
+    super('阶段不存在，请先恢复角色覆盖 ' + id)
+    this.id = id
+  }
+}
 export function resolve(layers: Layer[]) {
   const values: Args = {},
     sources: RecordMap = {}
@@ -312,10 +319,7 @@ export function resolve(layers: Layer[]) {
       if (!key.startsWith('role.')) continue
       const [, id, k] = key.split('.')
       const stages = values.stages as Stage[]
-      ensure(
-        stages.some((x) => x.id === id),
-        '阶段不存在，请先恢复角色覆盖 ' + id,
-      )
+      if (!stages.some((x) => x.id === id)) throw new MissingStage(id)
       values.stages = stages.map((x) => (x.id === id ? { ...x, [k]: v } : x))
       sources[key] = layer.label
     }

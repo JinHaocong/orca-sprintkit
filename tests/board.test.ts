@@ -17,6 +17,12 @@ test('RC5 根目录和插件清单的原生入口指向同一命令，快捷键�
     assert.equal(c.keybindings[0].key, 'Mod+Alt+Shift+B')
     assert.equal(c.customEditors[0].frame, 'isolated')
     assert.deepEqual(c.customEditors[0].extensions, [c.newFiles[0].extension])
+    assert.deepEqual(c.newFiles.map((x:{title:string})=>x.title),['SprintKit'])
+    assert.deepEqual(c.panels.map((x:{id:string})=>x.id),['sprintkit'])
+    assert.equal(c.panels[0].icon.mode,'stroke')
+    assert.ok(c.customEditors.every((x:{icon:string})=>x.icon===c.newFiles[0].icon))
+    assert.match(c.newFiles[0].icon,/sprintkit-mark\.png$/)
+    assert.deepEqual(c.customEditors[1].extensions,['.sprintkit-config'])
     assert.equal(c.newFiles[0].template, undefined)
     assert.equal(c.panels[0].id, 'sprintkit')
   }

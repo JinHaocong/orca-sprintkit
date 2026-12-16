@@ -165,6 +165,8 @@ svg{display:block;flex:none}
 .properties .shield{color:light-dark(#137458,#65c6a4)}
 .properties .field{height:33px;flex:1;gap:7px;padding:0 9px;border:1px solid var(--cc-in);border-radius:6px}
 .properties .sideLabel{font-weight:570}
+.properties .stage-delete{display:inline-flex;flex:none;gap:5px;align-items:center;padding:2px 6px;font-size:13px;line-height:20px;border-radius:6px;font-weight:500;color:color-mix(in srgb,var(--orca-destructive,var(--cc-fg)) 70%,var(--cc-fg))}
+.properties .stage-delete:hover:not(:disabled),.properties .stage-delete:focus-visible{background:color-mix(in srgb,currentColor 9%,transparent)}
 .properties .control,.properties .pref{font-size:13.5px;gap:12px}
 .properties .rbox{width:100%;resize:vertical;min-height:91px}
 .properties .action.primary{margin-top:auto;min-height:39px}

@@ -176,7 +176,7 @@ export function shortcuts(v: CenterView, values: Args, open: boolean) {
     ) + row('safe', '角色授权有效期', '仅限已绑定的管家、总管和阶段会话，执行操作仍需单独授权。', duration)
   )
 }
-export function workflow(v: CenterView, values: Args, list: boolean, open: boolean) {
+export function workflow(v: CenterView, values: Args, list: boolean, open: boolean, reset = false) {
   const stages = values.stages as Stage[]
   const all = { ...presets, ...v.saved }
   const same = Object.entries(all).find(
@@ -197,6 +197,14 @@ export function workflow(v: CenterView, values: Args, list: boolean, open: boole
     stages.length +
     ' 个阶段</span>' +
     gap +
+    (reset
+      ? btn(
+          'restoreFlow',
+          v.scope.level === 'personal' ? '恢复默认流程' : '恢复上级流程',
+          'action',
+          '移除本层工作流和阶段覆盖',
+        )
+      : '') +
     btn('add', svg('add', 16) + '添加阶段') +
     '<div class="seg">' +
     btn('canvas', svg('flow', 15) + '画布', 'inln ' + (!list ? 'active' : '')) +
