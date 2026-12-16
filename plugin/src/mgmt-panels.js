@@ -325,7 +325,7 @@ export function createPanels(host) {
                 button(entry, startWizard)));
         return (h(Box, { border: true, radius: "md", padding: "md", gap: "sm" },
             h(Heading, { level: 2 }, "\u6B22\u8FCE\u4F7F\u7528 SprintKit"),
-            h(Text, { muted: true }, "\u68C0\u67E5\u6A21\u578B\uFF0C\u63A5\u5165\u9879\u76EE\uFF0C\u51C6\u5907\u7B2C\u4E00\u4E2A\u8FED\u4EE3\u3002\u7BA1\u5BB6\u53EF\u9009\uFF0C\u4E0D\u81EA\u52A8\u6D3E\u5DE5\u3002"),
+            h(Text, { muted: true }, "\u9009\u4E00\u4E2A\u9879\u76EE\uFF0C\u7528\u8FED\u4EE3\u7BA1\u5BB6\u5728\u5BF9\u8BDD\u5F00\u7248\uFF0C\u6216\u76F4\u63A5\u767B\u8BB0\u7248\u672C\u4F7F\u7528\u770B\u677F\u3002"),
             button(entry, startWizard, true)));
     }
     function control(w, c, key) {

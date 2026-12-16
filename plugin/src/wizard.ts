@@ -19,6 +19,15 @@ export const headings = [
   '迭代已就绪',
 ]
 type Agent = { agent: string; isDefault: boolean }
+type ConversationStatus = {
+  state: 'needs-bot' | 'needs-skills' | 'needs-mcp' | 'ready' | 'blocked'
+  bot?: { id: string; name: string }
+  skillsReady: boolean
+  bridgeEnabled: boolean
+  bridgeReady: boolean
+  registered: boolean | null
+  message: string
+}
 
 /** 两个面板共用状态机。草稿留在当前面板，只有经预览确认的检查点写入 Core。 */
 export class Wizard {
@@ -32,6 +41,8 @@ export class Wizard {
   inventory?: Inventory
   workspaces?: Workspace[]
   roster?: Roster
+  dialogue = false
+  dialogueStatus?: ConversationStatus
   busy = false
   conflict = false
   error = ''
@@ -49,6 +60,16 @@ export class Wizard {
   }
   get target() {
     return { ...(this.p ? { project: this.p.id } : {}), ...(this.i ? { iteration: this.i.id } : {}) }
+  }
+  get botTarget() {
+    return this.dialogue ? { project: this.p?.id } : this.target
+  }
+  get offerMatches() {
+    const offer = this.p?.setup?.offer
+    return !!offer && offer.iteration === (this.botTarget.iteration || '')
+  }
+  get selectedBot() {
+    return this.roster?.bots.find((row) => row.local && row.id === this.form.selected)
   }
   get values() {
     const base = context(this.s, this.p ? { project: this.p.id } : { personalOnly: true }).values
@@ -72,6 +93,7 @@ export class Wizard {
     }
     this.roster = undefined
     this.workspaces = undefined
+    this.dialogueStatus = undefined
   }
   resetBot() {
     delete this.form.selected
@@ -127,6 +149,11 @@ export class Wizard {
     this.roster = undefined
     this.roster = await this.read<Roster>('roster')
   }
+  async refreshDialogue() {
+    ensure(this.p, '请先接入本机项目')
+    this.dialogueStatus = undefined
+    this.dialogueStatus = await this.read<ConversationStatus>('conversationStatus', { project: this.p.id })
+  }
   async loadProjects() {
     this.inventory = undefined
     this.inventory = await this.read<Inventory>('inventory')
@@ -158,6 +185,11 @@ export class Wizard {
     if (cmd.op === 'offer' || cmd.args?.action === 'cancelOffer') {
       await this.refreshBots()
       return
+    }
+    if (cmd.op === 'enableConversation') {
+      this.edits = {}
+      this.resetBot()
+      return this.refreshDialogue()
     }
     if (cmd.args?.action === 'skip') return this.host.leave(false)
     if (cmd.args?.action === 'entry') {
@@ -194,12 +226,16 @@ export class Wizard {
       const ans = await this.host.request({ op: 'read' })
       if (ans.error) throw Error(ans.error)
       this.s = ans.state
-      this.choose(this.s.selected, this.s.current)
+      const selected = ans.state.projects.find((project) => project.id === p?.id)
+      this.choose(
+        selected?.id || this.s.selected,
+        i?.id || this.s.current,
+      )
       this.conflict = false
       this.edits = {}
       this.catalog = undefined
       this.inventory = undefined
-      return this.act('start', '')
+      return this.act(this.dialogue && this.p ? 'dialogue' : 'start', '')
     }
     if (this.conflict) return
     if (action === 'confirm') return this.confirm()
@@ -219,12 +255,16 @@ export class Wizard {
         if (this.s.bridge !== enabled) return this.preview('bridge', { enabled })
         return
       }
+      case 'bridgeOptions':
+        f.bridgeOptions = f.bridgeOptions ? '' : 'yes'
+        return
       case 'more':
         f.more = f.more ? '' : 'yes'
         return
       case 'start': {
         const state = progress(this.s, p, i)
-        if (state.offer && state.offer.iteration === i?.id) {
+        this.dialogue = state.offer?.iteration === ''
+        if (this.offerMatches && state.offer) {
           const values = this.values
           const changed = Object.entries(state.offer.baseline ?? {}).some(
             ([key, value]) => values[key] !== value,
@@ -232,6 +272,7 @@ export class Wizard {
           if (changed) this.error = '项目配置已变化，保留最近设置。请核对申请时的模型与职责。'
           else this.edits = { ...state.offer.fields }
           this.step = 2
+          if (this.dialogue) await this.refreshDialogue()
           return this.refreshBots()
         }
         this.step = 0
@@ -252,6 +293,10 @@ export class Wizard {
         return
       }
       case 'back':
+        if (this.step === 2) {
+          this.dialogue = false
+          this.dialogueStatus = undefined
+        }
         this.step = Math.max(0, this.step - 1)
         if (this.step === 2) return this.refreshBots()
         if (!this.step && !this.agents) return this.act('agents', '')
@@ -296,6 +341,7 @@ export class Wizard {
         return
       }
       case 'entry':
+        this.dialogue = false
         if (i && !f.workspace && i.id === this.s.current && i.project === this.s.selected) {
           this.step = 2
           return this.refreshBots()
@@ -304,8 +350,41 @@ export class Wizard {
           version: i?.version || f.version || '',
           ...(f.workspace ? { workspace: f.workspace } : {}),
         })
+      case 'dialogue':
+        ensure(p?.enabled && p.host === 'local', '请先接入本机项目')
+        this.dialogue = !p.setup?.offer?.iteration
+        this.step = 2
+        await this.refreshBots()
+        if (this.dialogue) await this.refreshDialogue()
+        return
+      case 'dialogueStatus':
+        return this.refreshDialogue()
+      case 'openDialogue':
+        ensure(p && this.dialogueStatus?.state === 'ready', '请先完成对话配置')
+        await this.read('openConversation', { project: p.id })
+        return
+      case 'enableDialogue': {
+        ensure(this.dialogue && this.step === 2 && p, '请先选择项目和本机管家')
+        const chosen = this.selectedBot
+        const existing = projectBot(this.s, p)
+        ensure(chosen || (!f.selected && existing?.id), '请先选择本机管家')
+        return this.preview('enableConversation', {
+          project: p.id,
+          ...(Object.keys(this.edits).length ? { fields: this.edits } : {}),
+          ...(chosen
+            ? {
+                id: chosen.id,
+                proof: chosen.proof,
+                verified: true,
+                ...(existing?.id && existing.id !== chosen.id ? { replaced: existing.id } : {}),
+              }
+            : {}),
+        })
+      }
       case 'bots':
-        return this.refreshBots()
+        await this.refreshBots()
+        if (this.dialogue) await this.refreshDialogue()
+        return
       case 'previousBots':
         f.page = String(Math.max(0, parseInt(f.page || '0', 10) - 1))
         return
@@ -321,9 +400,13 @@ export class Wizard {
         f.newBot = 'yes'
         return
       case 'offer':
-        return this.preview('offer', { ...target, fields: this.edits })
+        return this.preview('offer', { ...this.botTarget, fields: this.edits })
       case 'cancelOffer':
-        return setup('cancelOffer', { verified: f.cancelled === 'yes' })
+        return this.preview('setup', {
+          ...this.botTarget,
+          action: 'cancelOffer',
+          verified: f.cancelled === 'yes',
+        })
       case 'later':
         this.resetBot()
         this.step = 3
@@ -334,7 +417,7 @@ export class Wizard {
         return
       case 'finish': {
         const existing = projectBot(this.s, p)
-        const chosen = this.roster?.bots.find((row) => row.local && row.id === f.selected)
+        const chosen = this.selectedBot
         ensure(!f.selected || (chosen && f.verified === 'yes'), '请重新选择并核对本机管家')
         this.step = 4
         try {

@@ -340,7 +340,8 @@ export function validateState(s: Snapshot) {
         )
       if (offer) {
         ensure(
-          find(s.iterations, offer.iteration, '管家申请所属迭代').project === p.id &&
+          (offer.iteration === '' ||
+            find(s.iterations, offer.iteration, '管家申请所属迭代').project === p.id) &&
             ['copy', 'waiting', 'unknown'].includes(offer.phase) &&
             Array.isArray(offer.before) &&
             offer.before.every((id) => typeof id === 'string'),

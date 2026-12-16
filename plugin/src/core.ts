@@ -67,10 +67,19 @@ import { changeLinks, syncInputs, address, allLinks, assignmentKeys } from './li
 import { directory, skillFolder, projectManifest, importManifest, batch } from './manifest.ts'
 import { isConversationActor, planCalibration, planConversation } from './conversation.ts'
 import { planReleaseChecklist, releaseChecklist } from './release-checklist.ts'
+import { planConversationSkills } from './conversation-skills.ts'
+import {
+  conversationProject,
+  conversationStatus,
+  planEnableConversation,
+  verifiedConversationBot,
+  type PrepareConversationSkills,
+} from './conversation-setup.ts'
 
 export interface Services {
   enableRoles?: () => Promise<void>
-  mcpStatus?: () => Promise<ManagerMcpStatus>
+  mcpStatus?: (refresh?: boolean) => Promise<ManagerMcpStatus>
+  conversationSkills?: PrepareConversationSkills
   inventory: () => Promise<Inventory>
   open: (id: string, session?: string) => Promise<string>
   notify: (text: string) => Promise<unknown>
@@ -78,6 +87,8 @@ export interface Services {
 }
 const reads = [
   'onboarding',
+  'conversationStatus',
+  'openConversation',
   'roster',
   'agents',
   'versions',
@@ -457,6 +468,20 @@ export class Core {
           return (await this.native.roster()).bots
         case 'onboarding':
           return progress(s, p, i)
+        case 'conversationStatus':
+          ensure(origin === 'panel', '请从首次向导核对对话设置')
+          return conversationStatus(
+            s,
+            conversationProject(p, a),
+            env,
+            this.host.conversationSkills ?? planConversationSkills,
+          )
+        case 'openConversation': {
+          ensure(origin === 'panel' && !confirm, '请从首次向导打开管家的主聊天')
+          const project = conversationProject(p, a)
+          await this.native.openBotHome(await verifiedConversationBot(s, project, env))
+          return '已打开管家的主聊天'
+        }
         case 'roster':
           return this.native.roster()
         case 'agents':
@@ -1099,6 +1124,21 @@ export class Core {
           detail = await planSetup(s, p, i, a, env)
           break
         }
+        case 'enableConversation': {
+          ensure(origin === 'panel', '请从首次向导启用对话')
+          const plan = await planEnableConversation(
+            s,
+            conversationProject(p, a),
+            i,
+            a,
+            env,
+            this.host.conversationSkills ?? planConversationSkills,
+          )
+          detail = plan.detail
+          proof = plan.proof
+          after = plan.run
+          break
+        }
         case 'offer': {
           const plan = await planOffer(s, p, i, a, env)
           detail = plan.detail
@@ -1706,6 +1746,7 @@ export class Core {
         'edit',
         'trust',
         'setup',
+        'enableConversation',
         'bot',
         'boardPath',
         'register',

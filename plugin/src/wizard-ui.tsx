@@ -70,7 +70,7 @@ export function Invitation({ settings }: { settings: boolean }) {
   return (
     <Box border radius="md" padding="md" gap="sm">
       <Heading level={2}>欢迎使用 SprintKit</Heading>
-      <Text muted>检查模型，接入项目，准备第一个迭代。管家可选，不自动派工。</Text>
+      <Text muted>选一个项目，用迭代管家在对话开版，或直接登记版本使用看板。</Text>
       {button(entry, startWizard, true)}
     </Box>
   )

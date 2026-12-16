@@ -56,6 +56,8 @@ function rig(enabled = false) {
 test('MCP 向导只根据已保存的全局开关显示，独立确认不提交项目草稿或角色授权', async () => {
   const { w, core, status, commands, visits } = rig()
   await w.run('start')
+  assert.equal(status(), undefined)
+  await w.run('bridgeOptions')
   assert.equal(status(), false)
   w.change('bot.agent', 'codex')
   const original = await core.repo.load()
@@ -107,6 +109,7 @@ test('跳过向导和未确认时退出不会改变 MCP，全局修订冲突使�
   for (const initial of [false, true]) {
     const { w, core, visits, status } = rig(initial)
     await w.run('start')
+    await w.run('bridgeOptions')
     assert.equal(status(), initial)
     await w.run('skip')
     await w.run('confirm')
@@ -132,4 +135,102 @@ test('跳过向导和未确认时退出不会改变 MCP，全局修订冲突使�
   await w.run('reload')
   assert.equal(w.conflict, false)
   assert.equal(w.pending, undefined)
+})
+
+test('首次向导在版本建立前配置对话，确认一次后可从原管家开版或接入', async () => {
+  const state = migrate(fixture().current)
+  state.current = ''
+  state.iterations = []
+  state.ledger = { tickets: [], seen: [] }
+  state.management = {}
+  const p = state.projects.find((row) => row.id === state.selected)!
+  const commands: Command[] = []
+  const bot = {
+    id: 'steward-1',
+    name: '示例管家',
+    purpose: '版本初始化',
+    host: 'local',
+    proof: 'original-proof',
+    local: true,
+    paused: false,
+  }
+  let botExists = false
+  let registered = false
+  const w = new Wizard(
+    {
+      draw() {},
+      leave() {},
+      async request(cmd) {
+        commands.push(cmd)
+        switch (cmd.op) {
+          case 'agents':
+            return { state, data: [] }
+          case 'roster':
+            return { state, data: { bots: botExists ? [bot] : [], caller: '', unreachable: [] } }
+          case 'conversationStatus':
+            assert.deepEqual(cmd.args, { project: p.id })
+            return {
+              state,
+              data: {
+                state: registered ? 'ready' : state.bridge ? 'needs-mcp' : 'needs-bot',
+                ...(state.bridge ? { bot } : {}),
+                skillsReady: state.bridge,
+                bridgeEnabled: state.bridge,
+                bridgeReady: state.bridge,
+                registered,
+                message: '正在等待 Orca 注册',
+              },
+            }
+          case 'enableConversation':
+            assert.deepEqual(cmd.args, { project: p.id, id: bot.id, proof: bot.proof, verified: true })
+            if (!cmd.confirm) return { state, preview: '本项目及管家 Skill，开启 MCP', confirm: 'enable' }
+            return {
+              state: Object.assign(state, { bridge: true, revision: 1 }),
+            }
+          case 'openConversation':
+            assert.deepEqual(cmd.args, { project: p.id })
+            return { state }
+          default:
+            throw Error('意外请求 ' + cmd.op)
+        }
+      },
+    },
+    state,
+  )
+  const has = (part: string) => controls(w).some(({ label }) => label.includes(part))
+  await w.run('start')
+  await w.run('project')
+  assert.ok(has('使用管家对话'))
+  await w.run('dialogue')
+  assert.equal(w.i, undefined)
+  assert.ok(has('Bots → ＋'))
+  assert.equal(has('启用对话'), false)
+  botExists = true
+  await w.run('bots')
+  await w.run('pick', bot.id)
+  await w.run('enableDialogue')
+  assert.ok(has('确认启用对话'))
+  assert.equal(state.bridge, false)
+  assert.equal(commands.filter((cmd) => cmd.op === 'enableConversation' && cmd.confirm).length, 0)
+  await w.run('cancel')
+  assert.equal(w.step, 2)
+  assert.equal(state.bridge, false)
+  await w.run('enableDialogue')
+  await w.run('confirm')
+  assert.equal(state.bridge, true)
+  assert.ok(has('正在等待 Orca 注册'))
+  assert.equal(has('打开管家对话'), false)
+  registered = true
+  await w.run('dialogueStatus')
+  assert.ok(has('/new-iteration R42'))
+  assert.ok(has('/import-iteration R41'))
+  assert.equal(has('进入迭代'), false)
+  await w.run('openDialogue')
+  assert.equal(commands.at(-1)?.op, 'openConversation')
+  assert.equal(commands.filter((cmd) => cmd.op === 'enableConversation' && cmd.confirm).length, 1)
+  assert.equal(commands.filter((cmd) => cmd.op === 'setup').length, 0)
+  assert.deepEqual(state.iterations, [])
+  await w.run('back')
+  assert.equal(w.dialogueStatus, undefined)
+  assert.equal(has('打开管家对话'), false)
 })

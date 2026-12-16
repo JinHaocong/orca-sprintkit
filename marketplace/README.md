@@ -4,19 +4,19 @@
 
 **Orca 桌面版 1.4.310 及以上 · 社区维护 · MIT**
 
-[正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.4.0) · [安装与升级](../docs/安装与升级.md) · [更新记录](../CHANGELOG.md) · [查看社区目录状态](https://orca.dev/plugins/jinhaocong/orca-sprintkit)
+[正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.5.0) · [安装与升级](../docs/安装与升级.md) · [更新记录](../CHANGELOG.md) · [查看社区目录状态](https://orca.dev/plugins/jinhaocong/orca-sprintkit)
 
 [第一次使用](#第一次使用) · [接入已有迭代](#接入已有迭代) · [可复制的提示词](../README.md#可复制的提示词)
 
-## 安装公开稳定版 v2.4.0
+## 安装公开稳定版 v2.5.0
 
-在 Orca「设置 → 插件 → 添加插件 → 从 Git URL 安装」填入 `https://github.com/JinHaocong/orca-sprintkit#v2.4.0`，或运行以下命令。
+在 Orca「设置 → 插件 → 添加插件 → 从 Git URL 安装」填入 `https://github.com/JinHaocong/orca-sprintkit#v2.5.0`，或运行以下命令。
 
 ```sh
-orca plugin install JinHaocong/orca-sprintkit@v2.4.0 --json
+orca plugin install JinHaocong/orca-sprintkit@v2.5.0 --json
 ```
 
-出现 `approval_required` 时，请核对 GitHub 来源、版本、本机代码权限及 MCP 启动声明，确认信任后再使用 Orca 本次给出的批准命令。社区目录独立更新，是否已收录 v2.4.0 以目录实际显示为准。
+出现 `approval_required` 时，请核对 GitHub 来源、版本、本机代码权限及 MCP 启动声明，确认信任后再使用 Orca 本次给出的批准命令。社区目录独立更新，是否已收录 v2.5.0 以目录实际显示为准。
 
 ## 需求状态与复验
 
@@ -24,9 +24,9 @@ orca plugin install JinHaocong/orca-sprintkit@v2.4.0 --json
 
 ## 第一次使用
 
-1. 安装后，从 Orca 顶部标签栏「＋ → SprintKit」打开工作台。跟随向导选择项目，核对目录和版本。使用示例 `R12` 时可以先仅登记版本，跳过管家和 MCP。需要重开向导时，点「管理与验收 → 高级管理 → 首次使用向导」。
-2. 在「迭代管理 → 初始化或继续交接」选「任务数据 → 手工分工清单」，粘贴示例并选「仅登记本地迭代」。确认后三条任务应归为两个需求。只填资料链接时，任务数可以是零。[复制 R12 清单](../README.md#试一遍前后端分工)
-3. 切到「看板」，选 `R12`，点卡片并打开右侧 SprintKit 查看分工、资料和阶段。准备使用会话时，在「迭代管理 → 迭代总管」核对工作区、MCP 状态和本版角色授权，再确认建立或复用。[首次使用完整步骤](../README.md#第一次使用)
+1. 装完从 Orca 顶部「＋ → SprintKit」打开首次向导，选本机文件夹项目，点「使用管家对话」。
+2. 选已有管家，或在 Orca「Bots → ＋」创建后刷新。确认「启用对话」，向导会安装配套 Skill 并开启本机 MCP 桥接。
+3. 点「打开管家对话」，输入 `/new-iteration R42`。管家问清缺项并展示预览，确认后才开版。也可以直接在向导登记版本，先从面板使用。[首次使用与示例](../README.md#第一次使用)
 
 ## 接入已有迭代
 
@@ -35,7 +35,7 @@ orca plugin install JinHaocong/orca-sprintkit@v2.4.0 --json
 3. **绑定原对话。** 版本总管在「迭代总管」填写已有 ID。需求总管从卡片进入「处理需求与验收 → 复用已有总管」，填写原会话 ID，核对预览后确认。
 4. **同步真实进度。** 先从原会话、提交和交付文件整理证据，核对前后端剩余阶段。确认后可在「管理与验收」补录验收记录。已有前端 Mock 的全栈需求仍需核对后端和真实联调。[接入已有迭代完整步骤](../README.md#接入已有迭代)
 
-在真实 Orca 会话中，管家可用 `/setup-project`、`/new-iteration` 或 `/import-iteration`，迭代总管可用 `/open-requirements` 点名开会话，迭代或需求总管可用 `/set-stage` 校准。先加载配套 Skill 并核对本机 MCP 桥接。[斜杠指令教程](../README.md#用斜杠指令协作) · [可复制的提示词](../README.md#可复制的提示词)
+完成一次对话启用后，可直接在管家发 `/import-iteration R41`，核对原工作区、会话和分工范围。[斜杠指令教程](../README.md#用斜杠指令协作) · [可复制的提示词](../README.md#可复制的提示词)
 
 ## 配置中心
 
@@ -56,7 +56,7 @@ orca plugin install JinHaocong/orca-sprintkit@v2.4.0 --json
 
 ## 可选的对话操作
 
-新安装默认关闭本机 MCP 桥接。Orca 可能将新服务分发到所有适用的新会话。先在「Orca 设置 → MCP 服务器 → 来自插件」确认智能体和工作区范围，再在首次向导或配置中心单独确认开启。插件后台会在账户私有目录准备只读引导文件。引导已就绪但桥接尚未开启时，新进程可完成握手，但不提供工具。若拿到空工具列表，请在桥接就绪后重开目标会话。只用面板可以跳过。
+新安装默认关闭本机 MCP 桥接。首次向导「启用对话」会在用户确认后开启，也可在配置中心管理。Orca 控制 MCP 的会话分发范围，可从「设置 → MCP 服务器 → 来自插件」核对。桥接就绪前已打开的会话可重新打开，刷新工具目录。
 
 本版使用 `/bin/sh` 短命令核对引导文件的完整 SHA-256 后启动 Node。需要 macOS 或 Linux、系统的 `sha256sum` 或 `shasum` 和 Node.js 22.13 或更高版本。引导文件缺失或校验失败时不会启动服务。桥接启用后，同一系统账户的应用可访问项目信息并按确认流程操作。已注册不表示已连通，开启后请在目标会话做只读查询。完整步骤见 [MCP 接入与排查](../mcp/README.md)。
 
@@ -77,7 +77,7 @@ orca plugin install JinHaocong/orca-sprintkit@v2.4.0 --json
 | [配置中心与阶段详情](../plugin/assets/center-r12.png) | 1419 × 922 PNG，2.1.0 组件、模拟宿主和虚构的商城数据 |
 | [全栈工作流](../plugin/assets/workflow.png) | 1989 × 1306 PNG，[编辑 Excalidraw 源图](../plugin/assets/workflow.excalidraw) |
 | [插件架构](../plugin/assets/architecture.png) | 1989 × 1149 PNG，[编辑 Excalidraw 源图](../plugin/assets/architecture.excalidraw) |
-| [RC1 概览图解](../plugin/assets/overview-guide-rc1.png) | 1280 × 800 PNG，RC1 原生组件、匿名示例商城和附加说明。2.4.0 的实际界面会有差异 |
+| [RC1 概览图解](../plugin/assets/overview-guide-rc1.png) | 1280 × 800 PNG，RC1 原生组件、匿名示例商城和附加说明。2.5.0 的实际界面会有差异 |
 
 SprintKit 采用 [MIT](../LICENSE)。Microsoft Corporation 的 [VS Code Codicons 0.0.43](https://www.npmjs.com/package/@vscode/codicons/v/0.0.43) 图标按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 单独许可。保留 30 个字形，转成 WOFF 并内嵌，见 [代码和来源](../plugin/src/board-icons.ts)。
 
@@ -86,7 +86,7 @@ SprintKit 采用 [MIT](../LICENSE)。Microsoft Corporation 的 [VS Code Codicons
 工作台的管理界面由原有 TSX 生成。在源码副本中安装开发依赖后，可用 `node scripts/management.mjs` 校验一致性。修改管理界面源文件后用 `node scripts/management.mjs --write` 同步。
 
 1. 使用干净源码目录，准备 Node.js 22.13 或更高版本、npm、Python 3、Git 与 Orca CLI。运行 `npm ci --ignore-scripts` 和 `npm run verify`。根清单供 GitHub 安装，`plugin/` 可独立作本地安装来源。两者引用同一份插件实现，无需前置编译。
-2. 正式版输出目录为 `dist/2.4.0/`。同目录 `SHA256SUMS` 校验 `SprintKit-2.4.0.zip` 与 `sprintkit-skill-2.4.0.zip`。完整包内另附逐文件校验和。`evidence/`、旧包、临时截图、日志和审批回执均留在本机。
+2. 正式版输出目录为 `dist/2.5.0/`。同目录 `SHA256SUMS` 校验 `SprintKit-2.5.0.zip` 与 `sprintkit-skill-2.5.0.zip`。完整包内另附逐文件校验和。`evidence/`、旧包、临时截图、日志和审批回执均留在本机。
 3. 提交后在干净仓库运行 `npm run catalog`，核对 `orca plugin release-entry . --json` 的提交和内容哈希。完整 ZIP 内有额外的逐文件校验清单，压缩包摘要、本地目录指纹与 Git 发布条目各有用途。
 4. 根据 [Orca 社区指南](https://orca.dev/plugins/add)，公开仓库需要 `orca-plugin` 主题和对应的稳定版本标签。收录取决于目录抓取和检查。远端标签、安装结果与市场状态须在发布后独立核验。
 

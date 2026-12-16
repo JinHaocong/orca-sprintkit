@@ -204,6 +204,7 @@ test('工作台中打开向导只读，项目与草稿按挂载实例隔离，�
     a.commands.map((c) => c.op),
     ['read', 'agents'],
   )
+  await a.press('单独设置本机 MCP')
   a.find('Switch', '启用本机 MCP')
   await a.press('稍后再说')
   assert.equal(a.host.read(a.wizardUi.wizard), null)

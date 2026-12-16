@@ -6,10 +6,6 @@ const css = `
 .welcome,.setup{gap:16px;line-height:1.5}
 .welcome .badge,.setup .badge{font-size:12px;color:var(--teal);font-weight:600;letter-spacing:.06em}
 .welcome h2,.setup h2{font-size:21px;letter-spacing:-.025em;line-height:1.35}
-.welcome ol{list-style:none;padding:0;display:grid;gap:17px;margin:8px 0 12px}
-.welcome li{display:grid;grid-template-columns:26px 1fr;column-gap:10px;align-items:start}
-.welcome li>span{font-size:12px;font-weight:600;color:var(--teal);background:color-mix(in srgb,var(--teal) 10%,transparent);border-radius:50%;text-align:center;line-height:26px}
-.welcome li p{margin-top:3px}
 .welcome p,.setup p{font-size:13px;line-height:1.65;white-space:pre-wrap}
 .setup .action,.welcome .action{min-height:38px;height:auto;white-space:normal;text-align:center;overflow-wrap:anywhere;padding:8px 12px}
 .setup strong{font-size:15px;margin-top:4px}
@@ -36,10 +32,7 @@ export function invitation(entry: string, settings = false) {
     return `<section class="stack welcome">
   <div class="badge">SPRINTKIT　/　首次使用</div>
   <h2>准备第一个迭代</h2>
-  <p>接入一个项目，从现有版本继续，或直接登记新版本。</p>
-  <ol><li><span>1</span><div>检测本机 Agent<p>一个模型就够，也可以跟随默认。</p></div></li>
-  <li><span>2</span><div>选定项目与版本<p>复用已有工作区或新建空的聚合目录。</p></div></li>
-  <li><span>3</span><div>核对管家与工作流<p>管家可选。保存设置不会启动任务。</p></div></li></ol>
+  <p>选一个项目。用迭代管家在对话开版，或直接登记版本使用看板。</p>
   ${btn('guide', '开始使用 ' + icon(60060), 'action main')}
   <p>可随时跳过，稍后从「设置」重开。</p></section>`
   return entry ? '<div class="resume">管家与项目规则' + btn('guide', entry, 'tinted') + '</div>' : ''
@@ -69,6 +62,7 @@ function field(c: Control, busy: boolean) {
         'cancel',
         'agents',
         'more',
+        'bridgeOptions',
         'versions',
         'inventory',
       ].includes(c.key)

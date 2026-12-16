@@ -66,10 +66,10 @@ function rig(s: Snapshot = migrate(fixture().current)) {
     assert.equal(r.error, undefined, r.error)
     return r.state
   }
-  const binding = async (id: string) => {
+  const binding = async (id: string, scope: Args = target) => {
     const answer = await core.request({ op: 'roster' })
     const bot = (answer.data as Roster).bots.find((b) => b.id === id)
-    return { ...target, id, action: 'finish', proof: bot?.proof || 'missing', verified: true }
+    return { ...scope, id, action: 'finish', proof: bot?.proof || 'missing', verified: true }
   }
   return {
     get core() {
@@ -183,6 +183,69 @@ test('RC6 原生提议超时不重试，同一确认并发只提交一次，重�
   assert.equal(projectBot(saved, saved.projects[0])?.id, id)
   assert.equal(saved.projects[0].setup?.offer, undefined)
   assert.equal(x.calls.filter((a) => a[1] === 'create').length, 1)
+})
+
+test('先为本机项目核对并绑定管家，首次版本留给管家对话创建', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'sk-project-offer-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const s = empty()
+  const [sample, service] = migrate(fixture().current).projects
+  s.projects.push({ ...sample, root }, service)
+  s.selected = sample.id
+  const x = rig(s)
+  const project = { project: sample.id }
+  x.roster.push({ id: 'origin', self: true, name: '助手' })
+  const offer = await x.prep('offer', project)
+  assert.equal(x.calls.filter((a) => a[1] === 'create').length, 0)
+  const applied = await x.core.request(offer)
+  assert.equal(applied.error, undefined)
+  assert.equal(applied.state.projects[0].setup?.offer?.iteration, '')
+  assert.equal(applied.state.projects[0].setup?.offer?.phase, 'waiting')
+  assert.deepEqual(applied.state.iterations, [])
+  x.restart()
+  await assert.rejects(x.prep('offer', project), /待核对/)
+  const original = await x.binding('origin', project)
+  await assert.rejects(x.prep('setup', original), /新增/)
+  x.roster.push(row)
+  const binding = await x.binding(id, project)
+  const fields = { 'name.manager': '项目版 {version}' }
+  const connected = await x.apply('setup', { ...binding, fields })
+  assert.equal(projectBot(connected, connected.projects[0])?.id, id)
+  assert.deepEqual(connected.projects[0].config, fields)
+  assert.equal(connected.projects[0].setup?.offer, undefined)
+  assert.equal(connected.projects[0].setup?.status, 'done')
+  assert.equal(connected.current, '')
+  assert.deepEqual(connected.iterations, [])
+  assert.deepEqual(connected.ledger, s.ledger)
+  assert.match(progress(connected, connected.projects[0]).next, /\/new-iteration/)
+  await assert.rejects(
+    x.prep('bot', { project: service.id, id, bind: true, proof: binding.proof, verified: true }),
+    /其他项目/,
+  )
+  assert.equal(x.calls.filter((a) => a[1] === 'create').length, 1)
+})
+
+test('没有本机 Bot 时只恢复项目申请文案，重新读取仍不登记版本', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'sk-project-copy-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const s = empty()
+  const sample = migrate(fixture().current).projects[0]
+  s.projects.push({ ...sample, root })
+  const x = rig(s)
+  const project = { project: sample.id }
+  const pending = await x.apply('offer', project)
+  const record = pending.projects[0].setup?.offer
+  assert.equal(record?.iteration, '')
+  assert.equal(record?.phase, 'copy')
+  assert.match(record!.handoff, /\[SprintKit 项目 sample\]/)
+  x.restart()
+  assert.equal((await x.core.request({ op: 'proposeBot', args: project })).data, record?.handoff)
+  assert.equal(x.calls.filter((a) => a[1] === 'create').length, 0)
+  const cancel = { ...project, action: 'cancelOffer' }
+  await assert.rejects(x.prep('setup', cancel), /创建结果/)
+  const cleared = await x.apply('setup', { ...cancel, verified: true })
+  assert.equal(cleared.projects[0].setup?.offer, undefined)
+  assert.deepEqual(cleared.iterations, [])
 })
 
 test('RC6 未登录、空列表、目录失败、远端嵌套、重复 ID 与不完整响应严格区分', async () => {

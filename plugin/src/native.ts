@@ -495,6 +495,22 @@ export class Native {
     )
     return address
   }
+  async openBotHome(botId: string) {
+    const id = identifier(botId, '本机 Bot ID')
+    const list = await this.call(['bot', 'chats', '--bot', id, '--all'])
+    const chats = rows(list.chats, 'Bot 会话')
+    localResult(list, chats.length)
+    ensure(!list.partial && (list.botId === undefined || list.botId === id), 'Bot 会话目录归属无法核实')
+    const homes = chats.filter((row) => row.home === true && row.homeOf === 'owner' && row.closed === false)
+    ensure(homes.length === 1, '请在 Orca「Bots」打开管家的主聊天')
+    const home = homes[0]
+    localResult(home)
+    ensure(home.botId === undefined || home.botId === id, '原管家主聊天归属已变化')
+    const chat = identifier(home.id, '管家主聊天 ID')
+    const result = await this.call(['bot', 'chats', 'open', chat, '--bot', id, '--focus'])
+    localResult(result)
+    ensure(result.chatId === chat && result.focused === true, 'Orca 未确认打开管家的主聊天')
+  }
   async handoffBot(id: string, body: string) {
     const data = await this.call([
       'orchestration',

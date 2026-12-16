@@ -33,7 +33,7 @@ export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native, 
     { get: (key) => orca.storage.get(key), set: (key, value) => orca.storage.set(key, value as JsonValue) },
     {
       enableRoles,
-      mcpStatus: () => mcp.status(),
+      mcpStatus: (refresh) => mcp.status(refresh),
       inventory: async () => {
         const [p, w] = await Promise.all([orca.host.call('project.list'), orca.host.call('workspace.list')])
         return {

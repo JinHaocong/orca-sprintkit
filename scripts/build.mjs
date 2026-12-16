@@ -4,9 +4,11 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { root, dist, bundle, base, version, digest, run, report } from './common.mjs'
 import { checkMcp } from './mcp.mjs'
 import { checkManagement } from './management.mjs'
+import { checkCommandSkills } from './command-skills.mjs'
 
 checkMcp()
 checkManagement()
+checkCommandSkills()
 
 function files(path) {
   const entries = readdirSync(path, { withFileTypes: true })
@@ -133,6 +135,7 @@ const names = [
   'orca-plugin.json',
   'scripts/catalog.mjs',
   'scripts/mcp.mjs',
+  'scripts/command-skills.mjs',
   'scripts/management.mjs',
   'marketplace/README.md',
   'README.md',

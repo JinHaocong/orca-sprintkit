@@ -10,7 +10,7 @@ import type { ManagerMcpStatus } from './role-access.ts'
 export interface Environment {
   reconcile?: (s: Snapshot, row: Snapshot['assignments'][number]) => Promise<boolean>
   enableRoles?: () => Promise<void>
-  mcpStatus?: () => Promise<ManagerMcpStatus>
+  mcpStatus?: (refresh?: boolean) => Promise<ManagerMcpStatus>
   repo: Repository
   native: Native
   inventory: () => Promise<Inventory>

@@ -1,3 +1,5 @@
+import { realpath, stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { short } from './words.ts'
 import type { Args, RecordMap, Roster } from './domain.ts'
 import { sameName } from './folder-cli.ts'
@@ -21,18 +23,25 @@ function settings(a: Args) {
 
 const setupFor = (p: Project): Setup => (p.setup ??= { root: p.root, status: 'active' })
 const scope = (p: Project) => '本机 · ' + p.name + ' · ' + p.id + '\n' + p.root
+const offerScope = (i?: Iteration) => i?.id ?? ''
+const scoped = (p: Project, i?: Iteration) => !i || p.id === i.project
 const localIds = (roster: Roster) =>
   roster.bots
     .filter((b) => b.local)
     .map((b) => b.id)
     .sort()
 
-function proposed(s: Snapshot, p: Project, i: Iteration, fields: RecordMap, env: Environment) {
+async function requireLocalDirectory(p: Project) {
+  ensure(isAbsolute(p.root) && (await realpath(p.root).catch(() => '')) === p.root, '请重新核对原项目目录')
+  ensure((await stat(p.root)).isDirectory(), '请选用本机项目目录')
+}
+
+function proposed(s: Snapshot, p: Project, i: Iteration | undefined, fields: RecordMap, env: Environment) {
   const { values } = context(s, { project: p.id, once: fields })
   const name = formatName(String(values['name.bot']), {
-    version: i.version,
+    version: i?.version ?? '',
     title: p.name,
-    id: i.id,
+    id: i?.id ?? p.id,
     stage: '初始化',
   })
   ensure(name.length <= 64, '原生 Bot 名称最长 64 字')
@@ -57,16 +66,20 @@ function proposed(s: Snapshot, p: Project, i: Iteration, fields: RecordMap, env:
     '」是否已有合适的初始化管家。仅在无同名、无待确认申请且有权限时，提议创建「' +
     short(name) +
     '」，只负责版本入口与交接。' +
+    '在用途开头注明 [SprintKit 项目 ' + p.id + ']。' +
     (choice.agent || choice.model || choice.effort ? '先按向导核实我选定的模型偏好，无法核实就暂停。' : '') +
     '由我确认原生卡片并回向导绑定。不要派工、改已有 Bot 或重复提议。'
   return { name, purpose, choice, handoff }
 }
 
 export function proposal(s: Snapshot, p: Project | undefined, i: Iteration | undefined, env: Environment) {
-  ensure(p && i, '请先选择项目和版本')
+  ensure(p?.enabled && p.host === 'local' && scoped(p, i), '请先选择已启用的本机项目')
   const offer = p.setup?.offer
   if (offer) {
-    ensure(offer.iteration === i.id && offer.phase === 'copy', '已记录其他版本或原生提议，请先核对，勿重发')
+    ensure(
+      offer.iteration === offerScope(i) && offer.phase === 'copy',
+      '已记录其他范围或原生提议，请先核对，勿重发',
+    )
     return offer.handoff.includes('--offer') ? '旧版申请已保留，请在原卡片核对，勿重发。' : offer.handoff
   }
   return proposed(s, p, i, {}, env).handoff
@@ -82,14 +95,15 @@ export async function planOffer(
   ensure(
     p?.enabled &&
       p.host === 'local' &&
-      i &&
+      scoped(p, i) &&
       !a.ticket &&
       !a.once &&
       !a.level &&
       a.project === p.id &&
-      a.iteration === i.id,
-    '请指定本机项目和迭代 ID',
+      a.iteration === i?.id,
+    '请指定本机项目及对应范围',
   )
+  if (!i) await requireLocalDirectory(p)
   const setup = setupFor(p)
   const existing = projectBot(s, p)
   ensure(
@@ -115,7 +129,7 @@ export async function planOffer(
   const direct = !!roster.caller
   const detail = [
     scope(p),
-    i.version + ' · ' + i.id,
+    i ? i.version + ' · ' + i.id : '关联本机项目，版本稍后在管家对话内建立。',
     direct
       ? '从本机 Bot ' + roster.caller + ' 提交一张原生卡片，须本人批准。'
       : '当前没有可核实的 Bot 聊天上下文。仅在本项目保存待交接文案，不发送或创建。',
@@ -132,7 +146,7 @@ export async function planOffer(
       handoff: direct ? '' : handoff,
       fields,
       baseline,
-      iteration: i.id,
+      iteration: offerScope(i),
     }
     setup.offer = offer
     setup.status = 'active'
@@ -152,6 +166,10 @@ async function bind(s: Snapshot, p: Project, i: Iteration | undefined, a: Args, 
   ensure(bot, '未找到该本机 Bot，不能凭同名或远端身份绑定')
   const reason = botReason(bot, p)
   ensure(!reason, reason)
+  ensure(
+    !s.projects.some((q) => q.id !== p.id && projectBot(s, q)?.id === bot.id),
+    '此 Bot 已用于其他项目，请保留原管家绑定',
+  )
   if (roster.bots.some((b) => b !== bot && (b.id === bot.id || sameName(b.name, bot.name)))) {
     ensure(a.verified === true && a.proof === bot.proof, '同名或跨主机候选，请核对本机 Bot 的完整 ID 和用途')
   }
@@ -160,12 +178,12 @@ async function bind(s: Snapshot, p: Project, i: Iteration | undefined, a: Args, 
     old = projectBot(s, p)
   if (setup.offer) {
     ensure(
-      setup.offer.iteration === i?.id &&
+      setup.offer.iteration === offerScope(i) &&
         a.verified === true &&
         a.proof === bot.proof &&
         a.bind !== false &&
         !setup.offer.before.includes(bot.id),
-      '请核对原版本与本人确认后新增的本机 Bot ID',
+      '请核对原申请范围与本人确认后新增的本机 Bot ID',
     )
   }
   if (old?.status === '已绑定') ensure(a.bind !== false, '原管家已绑定，不能用核对操作解除')
@@ -257,7 +275,10 @@ export async function planSetup(
     else s.welcomeSkipped = true
     return '跳过' + (p ? scope(p) : '首次使用引导') + '。保留已确认内容，未保存的输入会丢弃。可从设置重开。'
   }
-  ensure(p?.enabled && p.host === 'local', '请指定已启用的本机项目')
+  ensure(
+    p?.enabled && p.host === 'local' && scoped(p, i) && a.iteration === i?.id,
+    '请指定已启用的本机项目及对应范围',
+  )
   if (a.action === 'entry') return entry(s, p, i, a, env)
   if (a.action === 'cancelOffer') {
     const setup = setupFor(p)
@@ -270,8 +291,8 @@ export async function planSetup(
       )
     }
     ensure(
-      setup.offer && setup.offer.iteration === i?.id && a.verified === true,
-      '请先核对原版本、原卡片和创建结果',
+      setup.offer && setup.offer.iteration === offerScope(i) && a.verified === true,
+      '请先核对原申请范围、原卡片和创建结果',
     )
     const roster = await env.native.roster()
     const added = roster.bots.filter((b) => b.local && !setup.offer!.before.includes(b.id))
@@ -282,9 +303,10 @@ export async function planSetup(
       (added.map((x) => x.id).join('、') || '无')
     )
   }
-  ensure(i && a.iteration === i.id && a.action === 'finish', '请选择要进入的迭代')
+  ensure(a.action === 'finish', '请选择要确认的引导步骤')
+  if (!i) await requireLocalDirectory(p)
   const fields = settings(a)
-  const lines = [scope(p), '进入 ' + i.version + ' · ' + i.id]
+  const lines = [scope(p), i ? '进入 ' + i.version + ' · ' + i.id : '完成项目设置，版本在管家对话内建立。']
   if (a.id) {
     ensure(a.proof && a.verified === true, '请先核对本机 Bot 的用途、项目和完整 ID')
     lines.push(await bind(s, p, i, a, env))
@@ -304,7 +326,7 @@ export async function planSetup(
     lines.push('写入本项目，未覆盖这些字段的下级跟随。已有迭代或需求覆盖、运行快照与个人偏好保持原值。')
     for (const [k, v] of Object.entries(fields))
       lines.push(
-        setupLabels[k] + ' · ' + (v || '跟随默认') + (Object.hasOwn(i.config, k) ? '（本版另有覆盖）' : ''),
+        setupLabels[k] + ' · ' + (v || '跟随默认') + (i && Object.hasOwn(i.config, k) ? '（本版另有覆盖）' : ''),
       )
   } else lines.push('沿用原配置与模板')
   const values = context(s, { project: p.id }).values
@@ -320,10 +342,11 @@ export async function planSetup(
       (values.workflow === 'auto' ? '自动检测 · ' + p.report.workflow : values.workflow) +
       ' · ' +
       p.report.status +
-      '。仅保存设置，不改 Bot、历史或会话，不派工。',
+      '。保存项目设置与已核实的绑定，保留原会话与派工记录。',
   )
+  if (i) s.current = i.id
+  else if (s.selected !== p.id) s.current = ''
   s.selected = p.id
-  s.current = i.id
   setupFor(p).status = 'done'
   return lines.join('\n')
 }
@@ -335,6 +358,6 @@ export async function planBot(
   a: Args,
   env: Environment,
 ) {
-  ensure(p?.enabled && p.host === 'local' && !a.ticket && !a.once && !a.level, '请选择本机项目')
+  ensure(p?.enabled && p.host === 'local' && scoped(p, i) && !a.ticket && !a.once && !a.level, '请选择本机项目')
   return scope(p) + '\n' + (await bind(s, p, i, { ...a, bind: a.bind === true }, env))
 }

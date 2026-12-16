@@ -30,7 +30,9 @@ export function progress(s: Snapshot, p?: Project, i?: Iteration) {
       : !p
         ? '检测 Agent 并接入项目'
         : !i
-          ? '选择或登记版本'
+          ? bot?.status === '已绑定'
+            ? '启用对话后，在本项目管家中使用 /new-iteration 或 /import-iteration'
+            : '先启用对话或登记版本'
           : entry
             ? '核对管家和项目设置'
             : '可进入迭代，设置中可重开向导',

@@ -56,8 +56,10 @@ const bridgeScope =
 const bridgePath =
   'Orca 可能向所有适用的新会话分发此服务。请核对「来自插件」的使用范围。需要 Node.js 22.13 以上，已有会话可能需要重新打开。'
 function bridgeControls(w: Wizard): Control[] {
+  const toggle = action('bridgeOptions', w.form.bridgeOptions ? '收起本机 MCP 设置' : '单独设置本机 MCP')
+  if (!w.form.bridgeOptions) return [toggle]
   return [
-    title('对话接入 · 可选'),
+    toggle,
     { kind: 'bridge', label: '启用本机 MCP', enabled: w.s.bridge },
     text(bridgeScope),
     w.s.bridge
@@ -169,6 +171,8 @@ function projects(w: Wizard): Control[] {
   const rows = s.iterations.filter((x) => x.project === p.id)
   result.push(
     summary(p.name + ' · 本机\n' + p.root + '\n' + p.id),
+    action('dialogue', '使用管家对话', true),
+    text('可以先启用管家，在对话里选版本。只用看板时，从下面登记版本。'),
     select('iteration', '版本入口', i?.id || '', [
       ['', '登记新版本'],
       ...rows.map((r): Option => [r.id, r.version + ' · ' + r.id]),
@@ -189,22 +193,47 @@ function projects(w: Wizard): Control[] {
   }
   result.push(
     text('可先只登记版本。新建工作区、建立总管需要在工作台「迭代管理」另行确认。'),
-    action('entry', i && s.current === i.id && !f.workspace ? '下一步 · 核对管家' : '预览版本入口', true),
+    action('entry', i && s.current === i.id && !f.workspace ? '下一步 · 核对管家' : '预览版本入口'),
   )
   return result
 }
 
+function dialogueReady(w: Wizard, name: string): Control[] {
+  return [
+    title('对话已配置'),
+    summary(w.p!.name + ' · ' + name),
+    action('openDialogue', '打开管家对话', true),
+    text('在管家对话连同版本号发出一条指令。管家会询问缺项，并在变更前给你预览。'),
+    summary('/new-iteration R42　新建迭代\n/import-iteration R41　接入已有迭代'),
+    text('也可从 Orca 侧栏「Bots」打开原管家。已有对话未发现指令时，重新打开原会话。'),
+    action('dialogueStatus', '刷新对话状态'),
+  ]
+}
+
 function bots(w: Wizard): Control[] {
   const { form: f, s, roster, p, i } = w
-  if (!p || !i) return [warn('项目或版本已变化，请返回上一步。')]
+  if (!p || (!w.dialogue && !i)) return [warn('项目或版本已变化，请返回上一步。')]
   const old = projectBot(s, p),
     offer = p.setup?.offer,
     legacy = progress(s, p, i).legacy
   const local = roster?.bots.filter((b) => b.local)
   const bound = local?.find((b) => b.id === old?.id)
+  const reusable = !!bound && old?.status === '已绑定' && old.proof === bound.proof && !botReason(bound, p)
+  const status = w.dialogueStatus
+  if (w.dialogue && status?.state === 'ready' && status.bot && !Object.keys(w.edits).length)
+    return dialogueReady(w, status.bot.name)
   const r: Control[] = [
-    summary('目标项目 · ' + p.name + ' / ' + i.version + '\n本机 · ' + p.id + '\n' + p.root),
+    summary('目标项目 · ' + p.name + (w.dialogue ? '' : ' / ' + i?.version) + '\n本机 · ' + p.id + '\n' + p.root),
   ]
+  if (w.dialogue) {
+    r.push(text('启用时为本项目和管家配置指令 Skill，同时开启本机 MCP 桥接。'))
+    if (status && status.state !== 'needs-bot' && status.state !== 'ready')
+      r.push(status.state === 'blocked' ? warn(status.message) : text(status.message))
+    if (status?.state === 'needs-mcp' && status.bridgeEnabled && !status.registered)
+      r.push(text('到「Orca 设置 → MCP 服务器 → 来自插件」核对 sprintkit 的分发范围，再刷新。'))
+    if (!status || status.state === 'blocked' || status.bridgeEnabled)
+      r.push(action('dialogueStatus', '刷新对话状态'))
+  }
   if (legacy)
     r.push(warn('旧版全局记录 ' + (legacy.id || legacy.status) + ' 未标明项目。保留原记录，请单独核对。'))
   if (s.pending.some((x) => x.key === 'bot'))
@@ -223,7 +252,7 @@ function bots(w: Wizard): Control[] {
           { copy: '待本人交接', waiting: '等待原生确认', unknown: '提议结果待核对' }[offer.phase],
       ),
     )
-    if (offer.iteration !== i.id)
+    if (!w.offerMatches)
       r.push(
         warn(
           '请返回选择原版本 ' +
@@ -247,14 +276,21 @@ function bots(w: Wizard): Control[] {
       }
       r.push(text('在原对话由本人确认 Create bot 或先编辑，再返回刷新。已提交或结果不明时勿重发。'))
     }
-  } else r.push(text('优先复用适合本项目的管家。用途来自 Bot 自述，可能截断。同名不能证明归属。'))
+  } else if (!w.dialogue || !reusable)
+    r.push(text('优先复用适合本项目的管家。请选择具体 Bot，核对名称和用途。'))
+  if (w.dialogue && reusable && !offer && !f.selected)
+    return [...r, action('enableDialogue', '启用对话', true)]
   r.push(action('bots', '刷新 Bot 列表', !!offer))
   if (!roster)
     r.push(
       text(w.busy ? '正在读取本机 Bot…' : '列表读取失败，无法确认有哪些 Bot。检查登录、CLI 和连接后刷新。'),
     )
   else {
-    if (!local?.length) r.push(text('本机列表中暂无 Bot。'))
+    if (!local?.length) {
+      r.push(text('本机列表中暂无 Bot。'))
+      if (w.dialogue)
+        r.push(text('在 Orca 侧栏「Bots → ＋」创建迭代管家，回来点「刷新 Bot 列表」。'))
+    }
     if (roster.unreachable.length)
       r.push(warn('以下配对主机离线，未列出其 Bot · ' + roster.unreachable.join('、')))
     const candidates = roster.bots.filter((row) => !f.selected || (row.local && row.id === f.selected))
@@ -264,7 +300,7 @@ function bots(w: Wizard): Control[] {
     for (const row of candidates.slice(offset, offset + 6)) {
       const reason =
         botReason(row, p) ||
-        (offer && (offer.iteration !== i.id || offer.before.includes(row.id))
+        (offer && (!w.offerMatches || offer.before.includes(row.id))
           ? '申请前已有或不属于本次申请'
           : bound && bound.id !== row.id
             ? '保留原绑定'
@@ -285,7 +321,9 @@ function bots(w: Wizard): Control[] {
       if (offset) r.push(action('previousBots', '上一页'))
       if (offset + 6 < candidates.length) r.push(action('nextBots', '下一页'))
     }
-    if (f.selected) {
+    if (f.selected && w.dialogue) {
+      r.push(action('enableDialogue', '启用对话', true), action('bots', '返回列表'))
+    } else if (f.selected) {
       r.push(
         check(
           'verified',
@@ -295,7 +333,13 @@ function bots(w: Wizard): Control[] {
         action('use', '选用此管家', true, f.verified !== 'yes'),
         action('bots', '返回列表'),
       )
-    } else if (!offer && !bound && !s.pending.some((x) => x.key === 'bot') && s.bot.status !== '待确认') {
+    } else if (
+      !offer &&
+      !bound &&
+      !s.pending.some((x) => x.key === 'bot') &&
+      s.bot.status !== '待确认' &&
+      (!w.dialogue || local?.some((bot) => !bot.paused))
+    ) {
       if (f.newBot)
         r.push(
           edit(w, 'name.bot'),
@@ -305,14 +349,14 @@ function bots(w: Wizard): Control[] {
           action('offer', roster.caller ? '预览原生创建提议' : '预览交接文案', true),
         )
       else r.push(action('new', '申请新建管家', !local?.length))
-    } else if (offer?.iteration === i.id || (!offer && (old || legacy)?.status === '待确认')) {
+    } else if (w.offerMatches || (!offer && (old || legacy)?.status === '待确认')) {
       r.push(
         check('cancelled', '已核实未提交或原生卡片已取消，未创建 Bot', f.cancelled),
         action('cancelOffer', '预览解除申请记录', false, f.cancelled !== 'yes'),
       )
     }
   }
-  r.push(action('later', old?.id ? '保留原记录，继续' : '暂不绑定，继续'))
+  if (!w.dialogue) r.push(action('later', old?.id ? '保留原记录，继续' : '暂不绑定，继续'))
   return r
 }
 
@@ -363,7 +407,11 @@ export function controls(w: Wizard): Control[] {
     if (command.op === 'bridge') {
       info.push(text(command.args?.enabled ? bridgePath : '关闭后所有项目的本机 MCP 接入都会停用。'))
     }
-    return [...info, action('confirm', '确认应用', true), action('cancel', '返回修改')]
+    return [
+      ...info,
+      action('confirm', command.op === 'enableConversation' ? '确认启用对话' : '确认应用', true),
+      action('cancel', '返回修改'),
+    ]
   }
   if (w.step === 4) return [text('正在核对设置…')]
   if (w.step === 5) {
@@ -386,6 +434,6 @@ export function controls(w: Wizard): Control[] {
   }
   const result = [agents, projects, bots, rules][w.step](w)
   if (w.step > 0) result.push(action('back', '上一步'))
-  result.push(action('skip', '跳过向导'))
+  if (!w.dialogue || w.dialogueStatus?.state !== 'ready') result.push(action('skip', '跳过向导'))
   return result
 }

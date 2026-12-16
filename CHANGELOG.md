@@ -1,5 +1,13 @@
 # 版本变更
 
+## 2.5.0
+
+[正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.5.0) · [首次使用](README.md#第一次使用)
+
+- 首次向导可在登记版本前启用管家对话，一次确认安装项目与管家的 Skill、开启并检查本机 MCP 桥接。
+- 已有管家沿用原绑定。用户确认新建原生 Bot 后，可回向导绑定，在同一个入口打开管家对话。
+- 首个版本也可从管家用 `/new-iteration` 新建，或用 `/import-iteration` 接入已有版本。
+
 ## 2.4.0
 
 [正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.4.0) · [使用教程](README.md#第一次使用) · [安装与升级](docs/安装与升级.md)

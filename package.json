@@ -1,6 +1,6 @@
 {
   "name": "orca-sprintkit",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -12,6 +12,7 @@
     "shots": "node scripts/shots.mjs",
     "catalog": "node scripts/catalog.mjs",
     "sync:mcp": "node scripts/mcp.mjs --write",
+    "sync:skills": "node scripts/command-skills.mjs --write",
     "sync:management": "node scripts/management.mjs --write"
   },
   "devDependencies": {
