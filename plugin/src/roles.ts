@@ -10,6 +10,7 @@ import { short, clean } from './words.ts'
 import { resolveWorkspace, type Environment } from './versions.ts'
 import { selector } from './projects.ts'
 import { status, nextStep } from './activity.ts'
+import { finishPermit, hasAccess, type RoleTarget } from './role-access.ts'
 
 type Pending = Snapshot['pending'][number]
 type Role = {
@@ -159,13 +160,15 @@ function dataFor(s: Snapshot, r: Role, a: Args) {
         baseline: clean(c.baseline),
       }))
   if (part === 'stages' && !job)
-    return pipeline(s, { ticket: t.id }).map(({ stage, last, waiting, missing }) => ({
+    return pipeline(s, { ticket: t.id }).map(({ stage, last, waiting, missing, manual }) => ({
       stage: stage.id,
       name: stage.label,
-      state: last?.receipt.state || '未启动',
+      state: manual
+        ? '已手工登记'
+        : last?.receipt.state || (stage.independent === false ? '待手工登记' : '未启动'),
       missing,
       waiting,
-      evidence: clean(last?.result || ''),
+      evidence: clean(manual?.evidence || last?.result || ''),
     }))
   if (part === 'boundary' && job) {
     const target = find(s.projects, job.project, '目标仓库')
@@ -220,6 +223,8 @@ export async function confirmOrder(s: Snapshot, item: Pending, env: Environment)
 async function authorizedStep(s: Snapshot, item: Pending, env: Environment, data: Args) {
   const { order, job } = item
   ensure(order && job, '阶段单失效')
+  ensure(!order.revoked, '原阶段单授权已撤销，请核对历史回执，勿重发')
+  const i = find(s.iterations, job.iteration, '原版本')
   const { start, mode } = order
   const m = s.management[job.ticket]
   const previous = s.assignments.find((x) => x.id === job.previous)
@@ -253,6 +258,7 @@ async function authorizedStep(s: Snapshot, item: Pending, env: Environment, data
         error?.effectsApplied === false || context?.effectsApplied === false ? 'refused' : 'unknown'
       const request = context?.requestId ?? error?.requestId
       if (typeof request === 'string') order.request = request
+      if (order.phase === 'refused') finishPermit(i, { kind: 'stage', id: job.id })
       await env.repo.save(s, order.phase, job.ticket, '原生请求未确认')
       return {
         message:
@@ -344,6 +350,7 @@ async function authorizedStep(s: Snapshot, item: Pending, env: Environment, data
         '此阶段已提交，请先回读',
       )
   }
+  ensure(hasAccess(i, { kind: 'stage', id: job.id }), '原授权已过期，请先在面板核对')
   const step = env.native.managerStep(start, mode, previous?.receipt)
   order.phase = start.run ? 'submitted' : 'creating'
   await env.repo.save(
@@ -379,8 +386,29 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
   const r = resolveRole(s, actor, a.ref)
   const { i, t, job } = r
   const p = find(s.projects, i.project, '原项目')
+  // 仅本次授权的边界是原交接单或原阶段单，不能借助 MCP、会话标题或另一个短号扩大。
+  let target: RoleTarget | undefined
+  if (job && a.action === 'context') target = { kind: 'stage', id: job.id }
+  else if (!t && a.action === 'act' && i.delegation?.ref === a.ref && i.delegation)
+    target = { kind: 'handoff', id: i.delegation.ref }
+  else if (t && !job && (a.action === 'act' || a.action === 'receipt')) {
+    const pending = s.pending.find(
+      (x) => x.order && x.order.ref === a.ref && x.job?.ticket === t.id && x.job.manager === actor,
+    )
+    if (pending?.job) target = { kind: 'stage', id: pending.job.id }
+  } else if (t && !job && a.action === 'progress' && i.roleMode === 'once') {
+    const mine = s.assignments.filter(
+      (x) =>
+        x.ticket === t.id &&
+        x.manager === actor &&
+        hasAccess(i, { kind: 'stage', id: x.id }) &&
+        (!a.ref || a.ref === x.ref),
+    )
+    ensure(mine.length === 1, '请核对唯一的阶段单授权和需求范围')
+    target = { kind: 'stage', id: mine[0].id }
+  }
   ensure(
-    p.enabled && p.host === 'local' && (transport === 'mcp' ? s.bridge : Number(i.roleUntil) > Date.now()),
+    p.enabled && p.host === 'local' && (transport !== 'mcp' || s.bridge) && hasAccess(i, target),
     '本版本未授权或角色通道已过期，请在面板核对',
   )
   ensure(
@@ -392,7 +420,6 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
     ].every(([k, v]) => a[k!] === undefined || a[k!] === v),
     '项目、版本、需求或阶段不匹配',
   )
-  if (a.action !== 'context') ensure(Number(i.roleUntil) > Date.now(), '执行授权已撤销或过期，请先在面板核实')
   if (r.name === '管家') {
     ensure(a.action === 'act', '管家仅可处理已授权的版本入口')
     return { message: await continueRole(s, i, actor.slice(4), str(a.ref, '交接单'), env) }
@@ -400,6 +427,7 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
   const w = await resolveWorkspace(s, p, i, i.workspace, env)
   ensure(selector(w) === i.selector, '原工作区选择器已变化')
   await env.native.show(actor, i.workspace)
+  ensure(hasAccess(i, target), '执行授权已撤销或过期，请先在面板核实')
   if (job && a.action === 'context') {
     const live = await env.native.check(job.receipt.dispatch, job.workspace)
     ensure(
@@ -420,7 +448,7 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
   }
   if (a.action === 'progress') {
     const manager = s.management[t.id]
-    const rows = s.assignments.filter((x) => x.ticket === t.id)
+    const rows = s.assignments.filter((x) => x.ticket === t.id && (!target || x.id === target.id))
     for (const row of rows.filter(active)) {
       if (env.reconcile) {
         ensure(await env.reconcile(s, row), '派发身份不符，请先核对')
@@ -443,6 +471,9 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
       '，' +
       rows.filter((x) => x.receipt.state === 'done').length +
       ' 次执行结束，' +
+      (!target && pipeline(s, { ticket: t.id }).some((x) => x.manual)
+        ? pipeline(s, { ticket: t.id }).filter((x) => x.manual).length + ' 个阶段已手工登记，'
+        : '') +
       t.criteria.filter((c) => !c.review && c.result === '已验收').length +
       ' 项已验收。下一步，' +
       clean(nextStep(s, t)) +
@@ -461,6 +492,7 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
       manager.progressDigest = hash(report)
       s.pending = s.pending.filter((x) => x.key !== key)
     }
+    if (target && rows.every((row) => !active(row))) finishPermit(i, target)
     await env.repo.save(s, 'progress', t.id, '需求总管核对进度')
     return { message: report }
   }

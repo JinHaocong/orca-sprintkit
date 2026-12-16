@@ -85,6 +85,41 @@ async function rig(existing = true) {
   }
 }
 
+test('向导 MCP 开关单独确认，返回和稍后再说不改开关，重新打开可关闭', async () => {
+  const x = await rig()
+  const { press, toggle, has } = x
+  try {
+    await press('继续初始化')
+    assert.ok(has(/本机全局设置/))
+    await toggle('启用本机 MCP')
+    assert.ok(has(/来自插件/))
+    assert.equal(x.state().bridge, false)
+    await press('返回修改')
+    assert.equal(x.state().bridge, false)
+    await toggle('启用本机 MCP')
+    await press('确认应用')
+    assert.ok(has('选择智能体'))
+    assert.ok(has(/连接状态需另行核实/))
+    assert.equal(x.state().bridge, true)
+    await toggle('启用本机 MCP')
+    await press('稍后再说')
+    assert.equal(x.state().bridge, true)
+    await x.reopen()
+    await press('继续初始化')
+    assert.ok(has(/连接状态需另行核实/))
+    await toggle('启用本机 MCP')
+    assert.ok(has(/关闭后所有项目/))
+    await press('确认应用')
+    assert.equal(x.state().bridge, false)
+    assert.deepEqual(
+      x.state().events.map((e) => e.op),
+      ['bridge', 'bridge'],
+    )
+  } finally {
+    await x.close()
+  }
+})
+
 test('RC6 全新面板跳过与重开，单模型和聚合目录，登记版本后进入迭代，无隐式启动', async () => {
   const x = await rig(false)
   const { press, select, type, has } = x

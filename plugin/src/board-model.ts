@@ -26,13 +26,15 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
       const management = s.management[t.id]
       const state = status(s, t)
       const rows = pipeline(s, { ticket: t.id })
-      const stages = rows.map(({ stage, last, missing, waiting }) => {
+      const stages = rows.map(({ stage, last, missing, waiting, manual, completed }) => {
         const { id, label, agent, model, effort, keep, auto, start } = stage
         const pending = s.pending.some((r) => r.job?.ticket === t.id && r.job.stage.id === id)
         const receipt = pending ? 'unknown' : last?.receipt.state || ''
-        const done = receipt === 'done' && (last?.stage.complete !== '需登记证据' || !!last?.result)
+        const done = !pending && completed
         const detail = done
-          ? '已完成'
+          ? manual
+            ? '已手工登记'
+            : '已完成'
           : receipt === 'running'
             ? '进行中'
             : receipt === 'failed'
@@ -41,7 +43,9 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
                 ? '待核对'
                 : receipt === 'done'
                   ? '待补证据'
-                  : '待开始'
+                  : stage.independent === false
+                    ? '待手工登记'
+                    : '待开始'
         return {
           id,
           label,
@@ -55,7 +59,7 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
           detail,
           missing,
           waiting,
-          date: last?.at || '',
+          date: manual?.at || last?.at || '',
           job: pending ? '' : last?.id || '',
           session: receipt === 'unknown' ? '' : last?.receipt.session || '',
           retained: pending ? undefined : last?.receipt.retained,

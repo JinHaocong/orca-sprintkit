@@ -38,3 +38,7 @@
 skillDirectory 只检查用户指定目录的技能文件；installedSkills 查询宿主发现的名称。两者都不能证明当前 Agent 被授权调用。核实可用技能后通过 edit 的 skills 数组登记。已确认 Matt 配置后将 mattSetupPending 调为 false。
 
 在确认新模板后，renameHistory 传 iteration 或 ticket，按需加 workers 为 true。先核对可识别的原生聊天 ID、新旧名称、跳过项及冲突，再确认。缺聊天 ID 或用户保留的终端不会被强制改名。
+
+## 配置中心
+
+从标签栏「＋ → SprintKit · 配置中心」选择范围。config.fields 支持 browser、replyStyle、taskSource、autoBoard 和 roleDuration。期限值为 once、day、week、iteration、manual。命名、阶段、预设使用原配置协议。role.<阶段标识>.independent 为 false 的阶段须在管理面板手工登记证据，不自动派工。授权和撤销只经面板本人确认，修改默认期限不续权。版本入口文件仅在用户批准的本机工作区内创建，不覆盖已有内容。

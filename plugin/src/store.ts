@@ -1,4 +1,5 @@
 import { migratedBrief } from './handoff.ts'
+import { clearGrant } from './role-access.ts'
 import { createHash } from 'node:crypto'
 import { empty, validateState, type Snapshot } from './state.ts'
 import { ensure, plain, safe, validate } from './settings.ts'
@@ -96,7 +97,7 @@ export class Repository {
     chosen.revision++
     chosen.bridge = false
     for (const i of chosen.iterations) {
-      delete i.roleUntil
+      clearGrant(i)
       delete i.delegation
       i.layered = false
     }

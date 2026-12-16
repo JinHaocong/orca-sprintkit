@@ -53,6 +53,8 @@ function field(c: Control, busy: boolean) {
       return `<label>${label}<input data-field="${c.key}" value="${esc(c.value)}" placeholder="${esc(c.hint)}"${disabled}></label>`
     case 'select':
       return `<label>${label}<select data-field="${c.key}"${disabled}>${options(c.options!, c.value)}</select></label>`
+    case 'bridge':
+      return `<button type="button" data-step="bridge" data-id="${c.enabled ? 'off' : 'on'}" class="pref" role="switch" aria-checked="${c.enabled}"${disabled}>${label}<span class="toggle${c.enabled ? '' : ' off'}" aria-hidden="true"></span></button>`
     case 'check':
       return `<label class="confirm"><input data-field="${c.key}" type="checkbox" ${c.value === 'yes' ? 'checked' : ''}${disabled}>${label}</label>`
     case 'copy':

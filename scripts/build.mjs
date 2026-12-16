@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { root, dist, bundle, base, version, digest, run, report } from './common.mjs'
+import { checkMcp } from './mcp.mjs'
+
+checkMcp()
 
 function files(path) {
   const entries = readdirSync(path, { withFileTypes: true })
@@ -26,6 +29,24 @@ for (const folder of ['plugin', 'sprintkit']) {
 }
 // 清单和介绍图使用同一批已人工核对的原件，拒绝把临时截屏、元数据或测试附件带入发行包。
 const media = {
+  'assets/center-r12.png': [
+    'd5b6748c2ca27cfe65495364a29ec0b3569e18a6af71d09b8aa64b9eb4992b74',
+    1419,
+    922,
+    1536,
+  ],
+  'assets/architecture.png': [
+    'a03f29c0979393035ce1014c258b0ce24410a8a50bccd9e30e57e652eca9766e',
+    1989,
+    1149,
+    1024,
+  ],
+  'assets/workflow.png': [
+    '271a797f4255f1a2613ace56f37ad694564b56b6cf20406a7118178088b94980',
+    1989,
+    1306,
+    1024,
+  ],
   'assets/board-r12.png': [
     'c553f21d85baa98dcf97d7aa27d975a891c5004c5c5adb3af939972ac03c1691',
     1419,
@@ -66,7 +87,10 @@ const assets = Object.entries(media).map(([path, [sha, width, height, limit]]) =
 assert.ok(assets.reduce((n, x) => n + x.bytes, 0) <= 8 * 1024 * 1024)
 assert.equal(local.icon, 'assets/sprintkit-icon.png')
 assert.equal(local.cover.path, 'assets/sprintkit-cover.jpg')
-assert.equal(local.screenshots[0].path, 'assets/board-r12.png')
+assert.deepEqual(
+  local.screenshots.map((item) => item.path),
+  ['assets/center-r12.png', 'assets/board-r12.png', 'assets/workflow.png', 'assets/architecture.png'],
+)
 assert.deepEqual(
   local.contributes.panels.map((p) => p.icon),
   ['layers', 'check', 'branch'],
@@ -84,6 +108,8 @@ local.repository = 'https://github.com/JinHaocong/orca-sprintkit'
 assert.deepEqual(github, local, '仓库根清单与本地清单不一致')
 const names = [
   ...assets.map((a) => a.path),
+  'plugin/assets/architecture.excalidraw',
+  'plugin/assets/workflow.excalidraw',
   'LICENSE',
   'plugin/LICENSE',
   'docs/安装与升级.md',
@@ -92,6 +118,7 @@ const names = [
   'docs/来源与报告.md',
   'orca-plugin.json',
   'scripts/catalog.mjs',
+  'scripts/mcp.mjs',
   'marketplace/README.md',
   'README.md',
   'SOP.md',
@@ -121,7 +148,12 @@ for (const name of names) {
       lstatSync(file).isFile() &&
       !name.split('/').some((x) => x.startsWith('.')),
   )
-  if (!assets.some((a) => a.path === name))
+  if (name.endsWith('.excalidraw')) {
+    const diagram = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(diagram.type, 'excalidraw')
+    assert.ok(Array.isArray(diagram.elements) && diagram.elements.length > 0)
+    assert.ok(!Object.keys(diagram.files || {}).length && diagram.elements.every((e) => !e.link && !e.fileId))
+  } else if (!assets.some((a) => a.path === name))
     assert.match(name, /(?:\.(?:json|md|ts|tsx|js|mjs|html)|^(?:plugin\/|sprintkit\/)?LICENSE)$/)
   const content = readFileSync(file, 'utf8')
   assert.ok(!privateText.test(content), '疑似私密数据 ' + name)

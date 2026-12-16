@@ -5,6 +5,7 @@ import { presets } from './settings.ts'
 type Option = [string, string]
 export type Control =
   | { kind: 'text' | 'warning' | 'title' | 'copy' | 'summary'; label: string }
+  | { kind: 'bridge'; label: string; enabled: boolean }
   | {
       kind: 'input' | 'check' | 'select'
       key: string
@@ -50,6 +51,21 @@ const defaultOptions = (current: string, ids: string[]): Option[] => [
 ]
 const edit = (w: Wizard, key: string) => input(key, setupLabels[key], w.values[key])
 
+const bridgeScope =
+  '本机全局设置。开启前先在 Orca 设置 → MCP 服务器 → 来自插件，核对智能体和工作区范围。开启后，同一系统账户下的应用可访问项目并按确认流程操作。'
+const bridgePath =
+  'Orca 可能向所有适用的新会话分发此服务。请核对「来自插件」的使用范围。需要 Node.js 22.13 以上，已有会话可能需要重新打开。'
+function bridgeControls(w: Wizard): Control[] {
+  return [
+    title('对话接入 · 可选'),
+    { kind: 'bridge', label: '启用本机 MCP', enabled: w.s.bridge },
+    text(bridgeScope),
+    w.s.bridge
+      ? text('已开启，客户端连接状态需另行核实。' + bridgePath)
+      : text('未开启。只用面板时可直接继续。'),
+  ]
+}
+
 function agents(w: Wizard): Control[] {
   const { agents, catalog, values: v } = w
   const agent = v['bot.agent'],
@@ -92,7 +108,7 @@ function agents(w: Wizard): Control[] {
       )
   }
   if (w.p) result.push(text('当前查看「' + w.p.name + '」的项目配置。切换项目会重新读取其原设置。'))
-  result.push(action('project', '下一步 · 选择项目', true))
+  result.push(...bridgeControls(w), action('project', '下一步 · 选择项目', true))
   return result
 }
 
@@ -341,8 +357,14 @@ export function controls(w: Wizard): Control[] {
       warn('其他入口已修改记录。请重新读取后核对项目和版本，未保存的输入将丢弃。'),
       action('reload', '重读引导进度', true),
     ]
-  if (w.pending)
-    return [summary(w.pending.text), action('confirm', '确认应用', true), action('cancel', '返回修改')]
+  if (w.pending) {
+    const { command } = w.pending
+    const info: Control[] = [summary(w.pending.text)]
+    if (command.op === 'bridge') {
+      info.push(text(command.args?.enabled ? bridgePath : '关闭后所有项目的本机 MCP 接入都会停用。'))
+    }
+    return [...info, action('confirm', '确认应用', true), action('cancel', '返回修改')]
+  }
   if (w.step === 4) return [text('正在核对设置…')]
   if (w.step === 5) {
     const bot = projectBot(w.s, w.p)
@@ -358,6 +380,7 @@ export function controls(w: Wizard): Control[] {
       text(
         '需要建立迭代总管时，请到右栏对勾「管理与验收 → 迭代 → 初始化或继续交接」单独确认。此次设置没有派工。',
       ),
+      ...bridgeControls(w),
       action('enter', '进入迭代', true),
     ]
   }

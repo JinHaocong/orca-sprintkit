@@ -28,6 +28,11 @@ function native(dir, label) {
   const { data: validation } = plugin('validate', 'plugin', dir)
   const { data: inspection } = plugin('inspect', 'plugin', dir)
   assert.equal(validation.valid, true)
+  const servers = inspection.plugin.grants.contributions.filter((x) => x.kind === 'mcpServers')
+  assert.deepEqual(
+    servers.map((x) => x.name),
+    ['sprintkit'],
+  )
   assert.deepEqual(inspection.plugin.grants.capabilities.map((x) => x.kind).sort(), [
     'agent:read',
     'notifications:show',
@@ -38,7 +43,11 @@ function native(dir, label) {
   assert.equal(inspection.plugin.needsApproval, true)
   assert.equal(inspection.plugin.version, version)
   const { data: checks } = plugin('check', 'plugin', dir)
-  assert.equal(checks.editors.length, 1)
+  assert.deepEqual(checks.editors.map((x) => x.editor).sort(), ['board', 'center'])
+  for (const editor of checks.editors) {
+    assert.deepEqual(editor.issues, [])
+    assert.deepEqual(editor.warnings, [])
+  }
   assert.equal(checks.editors[0].editor, 'board')
   assert.deepEqual(checks.editors[0].issues, [])
   assert.deepEqual(checks.editors[0].warnings, [])
@@ -95,6 +104,9 @@ run(process.execPath, [
   'tests/board.test.ts',
   'tests/onboarding.test.ts',
   'tests/roles.test.ts',
+  ...readdirSync(join(root, 'tests'))
+    .filter((x) => /^(?:center|access|theme|auto-board|manual-stage|mcp).*\.test\.ts$/.test(x))
+    .map((x) => 'tests/' + x),
   'plugin/.orca/types/orca-worker/index.d.ts',
 ])
 console.log('类型检查通过')
@@ -124,12 +136,21 @@ try {
     'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; z.extractall(sys.argv[2])'
   run('python3', ['-c', extract, join(dist, base + '.zip'), temp])
   run('python3', ['-c', extract, join(dist, 'sprintkit-skill-' + version + '.zip'), temp])
-  for (const name of ['sprintkit/LICENSE', 'sprintkit/SKILL.md', 'sprintkit/scripts/role.mjs', 'sprintkit/references/sessions.md'])
+  for (const name of [
+    'sprintkit/LICENSE',
+    'sprintkit/SKILL.md',
+    'sprintkit/scripts/role.mjs',
+    'sprintkit/references/sessions.md',
+  ])
     assert.equal(digest(join(temp, name)), digest(join(release, name)))
   const files = verifyHashes(release)
   assert.equal(files, verifyHashes(bundle))
   const github = plugin('validate', '.', release).data
   const githubInspect = plugin('inspect', '.', release).data
+  assert.deepEqual(
+    githubInspect.plugin.grants.contributions.filter((x) => x.kind === 'mcpServers').map((x) => x.name),
+    ['sprintkit'],
+  )
   const replay = plugin('check', '.', release).data
   assert.ok(github.valid && githubInspect.plugin.needsApproval)
   assert.equal(githubInspect.plugin.version, version)
@@ -138,6 +159,11 @@ try {
     replay.panels.length >= 15 && replay.panels.every((row) => !row.issues.length && !row.warnings.length),
   )
   assert.equal(replay.editors[0].editor, 'board')
+  assert.deepEqual(replay.editors.map((x) => x.editor).sort(), ['board', 'center'])
+  for (const editor of replay.editors) {
+    assert.deepEqual(editor.issues, [])
+    assert.deepEqual(editor.warnings, [])
+  }
   assert.deepEqual(replay.editors[0].issues, [])
   assert.deepEqual(replay.editors[0].warnings, [])
   report('github-structure', {
@@ -212,9 +238,17 @@ try {
     unpacked: { core: count, native: unpacked.tests, scenarios: unpacked.panels.length },
     contentHash: unpacked.contentHash,
     editorStaticCheck: unpacked.editors[0],
+    editors: unpacked.editors,
     approvalRequired: true,
     liveHost: false,
     archives: readFileSync(join(dist, 'SHA256SUMS'), 'utf8').trim().split('\n'),
+    mcp: {
+      declaration: 'sprintkit',
+      verifiedBy: 'tests/mcp-auto.test.ts',
+      sources: ['orca-plugin.json', 'plugin/orca-plugin.json'],
+      registration: 'simulated list responses',
+      userInstallation: false,
+    },
   }
   report('acceptance', summary)
   console.log(JSON.stringify(summary, null, 2))

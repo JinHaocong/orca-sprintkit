@@ -1,4 +1,14 @@
 import { randomUUID } from 'node:crypto'
+import { boardOffer, autoBoard } from './board-file.ts'
+import {
+  authorize,
+  checkGrant,
+  duration,
+  finishPermit,
+  hasAccess,
+  permitLabel,
+  transfer as transferPermit,
+} from './role-access.ts'
 import { brief, delivered, transfer, hold } from './handoff.ts'
 import { short } from './words.ts'
 import type { Handoff, Delegation } from './state.ts'
@@ -386,6 +396,7 @@ export async function continueRole(s: Snapshot, i: Iteration, actor: string, ref
   const order = i.delegation
   const p = find(s.projects, i.project, '原项目')
   ensure(p.enabled && order?.actor === actor && order.ref === ref, '此会话没有该交接授权')
+  ensure(hasAccess(i, { kind: 'handoff', id: ref }), '原交接授权已结束，请从面板核对')
   if (order.status === 'done') return '已完成原交接，没有重复创建。'
   ensure(order.scope === roleScope(s, i), '已授权的范围变化，请在面板重新核对交接')
   const rows = authorizedRows(s, i, order.tickets)
@@ -398,7 +409,10 @@ export async function continueRole(s: Snapshot, i: Iteration, actor: string, ref
     order.status = 'started'
     await env.repo.save(s, 'steward', i.id, '已核实本项目管家，开始处理版本入口')
     const message = await plan.run()
-    if (i.delegation === order) order.status = 'done'
+    if (i.delegation === order) {
+      order.status = 'done'
+      finishPermit(i, { kind: 'handoff', id: ref })
+    }
     await env.repo.save(s, 'steward', i.id, '管家已交接版本入口')
     return message
   }
@@ -409,6 +423,7 @@ export async function continueRole(s: Snapshot, i: Iteration, actor: string, ref
   await env.repo.save(s, 'coordinate', i.id, '迭代总管已接收分工')
   await coordinate(s, i, rows, order.args.create === true, order.args.bindings as Args, env)
   order.status = 'done'
+  finishPermit(i, { kind: 'handoff', id: ref })
   await env.repo.save(s, 'coordinate', i.id, '迭代总管已核对各需求归属')
   return '已核对 ' + rows.length + ' 个需求的归属，未派工。'
 }
@@ -475,6 +490,8 @@ export async function initialize(
   const layered =
     mode !== 'record' &&
     (a.delegate === true || a.steward === true || (a.delegate === undefined && i.layered === true))
+  const access = duration(values.roleDuration)
+  if (layered) checkGrant(i, access)
   const bot = a.steward === true && !i.manager && mode !== 'record' ? await stewardFor(s, p, env) : ''
   const prior = i.delegation
   if (!continuation && mode !== 'record' && prior && prior.status !== 'done') {
@@ -518,6 +535,7 @@ export async function initialize(
   }
   if (continuation)
     ensure(continuation.plan === hash(plan?.detail ?? ''), '工作区或注册目标已变化，请重新预览')
+  const board = mode === 'record' ? '' : boardOffer(i, values)
   const detail = [
     (existing ? '复用' : '创建') + '迭代 ' + version + ' · ' + p.name,
     !plan
@@ -534,11 +552,14 @@ export async function initialize(
             ('workspace' in plan ? plan.workspace?.name || workspaceName : workspaceName),
     ...links,
     intakeResult.detail,
+    ...(board ? [board] : []),
     ...(plan
       ? [
           layered
             ? (bot ? '交由已核实的初始化管家处理版本入口。' : '插件代办版本入口。') +
-              '由迭代总管本人按分工确认建立需求总管。需配套 Skill。本版授权同账户角色通道 24 小时，不开启 MCP。'
+              '由迭代总管本人按分工确认建立需求总管。需配套 Skill。本版授权同账户角色通道 ' +
+              permitLabel(i, access) +
+              '，不开启 MCP。'
             : '插件按分工代办管理会话，不使用 Bot 或 MCP。',
           (create ? '按 ID 复用或创建 ' : '仅复用 ') +
             manager +
@@ -551,11 +572,15 @@ export async function initialize(
   const run = async () => {
     if (mode === 'record') return '已登记 ' + version + ' · ' + rows.length + ' 个需求'
     if (layered) {
-      i.roleUntil = Date.now() + 86400000
+      // 管家接力仅沿用既有授权。新确认的单次授权要等生成交接单后才能绑定。
+      if (!continuation && access !== 'once') authorize(i, access)
       i.layered = true
-      await env.enableRoles?.()
-      if (!continuation && prior && prior.status !== 'done')
+      if (!continuation && prior && prior.status !== 'done') {
+        if (access === 'once') authorize(i, access, { kind: 'handoff', id: prior.ref })
+        await env.enableRoles?.()
         return '原交接 ' + prior.ref + ' 待核对，未重复投递。请原会话用 SprintKit 技能接续。'
+      }
+      if (access !== 'once') await env.enableRoles?.()
     } else i.layered = false
     if (bot) {
       const order: Delegation = {
@@ -581,6 +606,10 @@ export async function initialize(
         status: 'waiting',
       }
       i.delegation = order
+      if (access === 'once') {
+        authorize(i, access, { kind: 'handoff', id: order.ref })
+        await env.enableRoles?.()
+      }
       await env.repo.save(s, 'steward', i.id, '已授权管家核对版本入口，等待投递')
       const message =
         '请用 SprintKit 技能执行初始化 ' +
@@ -593,6 +622,7 @@ export async function initialize(
       } catch (e) {
         if (env.native.denied(e)) {
           delete i.delegation
+          finishPermit(i, { kind: 'handoff', id: order.ref })
           await env.repo.save(s, 'refused', i.id, '宿主拒绝向管家投递，未执行')
           throw Error('宿主明确拒绝管家投递，请选择插件代办版本入口。')
         }
@@ -608,6 +638,7 @@ export async function initialize(
     if (!workspace)
       return '已保留项目与需求。请在 Orca 打开该目录的文件夹工作区，再按 ID 选择并继续。没有创建 Git 分支。'
     if (!shared) await env.repo.save(s, 'workspace', i.id, '核对工作区 ' + workspace.id)
+    await autoBoard(s, p, i, env)
     const need = rows.some(
       (t) => !hold(t) && !s.management[t.id].manager && ((create && createTickets) || bindings[t.id]),
     )
@@ -622,9 +653,15 @@ export async function initialize(
         tickets: rows.map((t) => t.id),
         status: 'waiting',
       }
+      if (continuation) transferPermit(i, continuation.ref, i.delegation.ref)
+      else if (access === 'once') {
+        authorize(i, access, { kind: 'handoff', id: i.delegation.ref })
+        await env.enableRoles?.()
+      }
     }
     await ensureManager(s, i, undefined, manager, env, create, strOrEmpty(bindings.iteration))
     if (!i.manager) {
+      if (i.delegation) finishPermit(i, { kind: 'handoff', id: i.delegation.ref })
       delete i.delegation
       return '已绑定工作区。请绑定迭代总管后继续，已保留任务与工作区'
     }

@@ -1,5 +1,6 @@
 import { invoke, current, connect } from '../sprintkit/scripts/role.mjs'
 import { createInterface } from 'node:readline'
+import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 
 const operations = [
@@ -102,7 +103,7 @@ export async function rpc(message, send = call) {
           ? params.protocolVersion
           : '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'sprintkit', version: '2.0.0' },
+        serverInfo: { name: 'sprintkit', version: '2.1.0' },
       },
     }
   if (method === 'ping') return { ...reply, result: {} }
@@ -130,15 +131,47 @@ export async function rpc(message, send = call) {
     result: { content: [{ type: 'text', text: JSON.stringify(result) }], isError: !!answer.error },
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  for await (const line of createInterface({ input: process.stdin })) {
-    try {
-      const result = await rpc(JSON.parse(line))
-      if (result) process.stdout.write(JSON.stringify(result) + '\n')
-    } catch {
-      process.stdout.write(
-        JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON 无效' } }) + '\n',
-      )
+// 心跳只表示本地 stdio 客户端存活，身份与权限仍由每次请求单独核对。
+export async function serve() {
+  const id = randomUUID()
+  let client = '',
+    timer,
+    sending
+  function ping() {
+    if (sending || !client) return
+    sending = connect({ op: 'mcpPresence', args: { id, name: client } }, undefined, 'endpoint')
+      .catch(() => {})
+      .finally(() => {
+        sending = undefined
+      })
+  }
+  try {
+    for await (const line of createInterface({ input: process.stdin })) {
+      try {
+        const message = JSON.parse(line)
+        if (message.method === 'initialize' && message.id !== undefined && !timer) {
+          const raw = message.params?.clientInfo?.name
+          client = typeof raw === 'string' && /^[a-zA-Z0-9._ -]{1,64}$/.test(raw) ? raw : 'unknown'
+          ping()
+          timer = setInterval(ping, 10_000)
+          timer.unref()
+        }
+        // 只重连心跳。变更命令和不确定的原生操作永不自动重发。
+        if (message.method === 'tools/call') ping()
+        const result = await rpc(message)
+        if (result) process.stdout.write(JSON.stringify(result) + '\n')
+      } catch {
+        process.stdout.write(
+          JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON 无效' } }) + '\n',
+        )
+      }
+    }
+  } finally {
+    clearInterval(timer)
+    if (client) {
+      await sending
+      await connect({ op: 'mcpGoodbye', args: { id } }, undefined, 'endpoint').catch(() => {})
     }
   }
 }
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await serve()

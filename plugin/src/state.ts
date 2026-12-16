@@ -1,4 +1,5 @@
 import type { Args, Detection, Ledger, Receipt, Start, RecordMap, Ticket, ReferenceLink } from './domain.ts'
+import { validateGrant, type RoleMode, type RolePermit } from './role-access.ts'
 import { ensure, plain, plan, resolve, safe, str, validate, type Layer, type Stage } from './settings.ts'
 
 export interface Project {
@@ -89,6 +90,9 @@ export interface Delegation {
 export interface Iteration extends Handoff {
   stewardReceipt?: { actor: string; ref: string; message: string; receipt: string }
   roleUntil?: number
+  roleMode?: RoleMode
+  rolePermits?: RolePermit[]
+  rolesEnded?: boolean
   delegation?: Delegation
   layered?: boolean
   removedLinks?: string[]
@@ -150,7 +154,17 @@ export interface Assignment {
   externalId: string
   source: string
 }
+/** 总管会话内手工完成的凭证。与宿主派工回执分开保存。 */
+export interface ManualStage {
+  id: string
+  stage: string
+  label: string
+  at: string
+  evidence: string
+  basis: string
+}
 export interface Management extends Handoff {
+  manual?: ManualStage[]
   progressDigest?: string
   progressReceipt?: string
   executor?: 'manager' | 'plugin'
@@ -192,6 +206,7 @@ export interface Snapshot {
     material?: { session: string; version: string; iteration: string; ticket?: string }
     delivery?: { session: string; brief: Brief; summary: string }
     order?: {
+      revoked?: boolean
       ref: string
       start: Start
       args: Args
@@ -328,8 +343,7 @@ export function validateState(s: Snapshot) {
   }
   const tokens = new Set<string>()
   for (const i of s.iterations) {
-    if (i.roleUntil !== undefined)
-      ensure(Number.isSafeInteger(i.roleUntil) && i.roleUntil > 0, '角色通道有效期错误')
+    validateGrant(i)
     const d = i.delegation
     if (!d) continue
     ensure(
@@ -394,6 +408,20 @@ export function validateState(s: Snapshot) {
     find(s.iterations, t.iteration, '所属迭代')
     ensure(s.management[t.id] && Array.isArray(t.criteria), '缺少需求资料')
     validate(s.management[t.id].config)
+    const manual = s.management[t.id].manual
+    if (manual !== undefined) {
+      ensure(
+        Array.isArray(manual) &&
+          new Set(manual.map((x) => x.id)).size === manual.length &&
+          manual.every(
+            (x) =>
+              [x.id, x.stage, x.label, x.at, x.evidence, x.basis].every(
+                (v) => typeof v === 'string' && v.trim(),
+              ) && Number.isFinite(Date.parse(x.at)),
+          ),
+        '手工阶段凭证不完整',
+      )
+    }
   }
   const dispatches = new Set<string>()
   for (const job of s.assignments) {
@@ -416,19 +444,101 @@ export function validateState(s: Snapshot) {
   context(s)
 }
 
+export function targetSettings(
+  s: Snapshot,
+  p: Project,
+  i: Iteration,
+  m: Management,
+  target: Project,
+  once?: unknown,
+) {
+  return resolve([
+    { label: '个人', values: s.personal },
+    { label: '聚合', values: p.config },
+    { label: '子仓', values: target.config },
+    { label: '迭代', values: i.config },
+    { label: '需求', values: m.config },
+    { label: '本次', values: (once || {}) as Args },
+  ]).values
+}
+
 export function pipeline(s: Snapshot, args: Args) {
-  const { t, values } = context(s, args)
-  ensure(t, '请选择需求')
-  return plan(values.stages as Stage[], t.scope).map((stage) => {
+  const { p, i, t, values } = context(s, args)
+  ensure(p && i && t, '请选择需求')
+  const m = s.management[t.id]
+  const rows = plan(values.stages as Stage[], t.scope).map((stage) => {
+    const child = s.projects.find((x) => x.id === m.targets[stage.id] && x.id !== p.id)
+    if (child && targetManual(s, p, i, m, child, stage.id)) stage.independent = false
     const jobs = s.assignments.filter((j) => j.ticket === t.id && j.stage.id === stage.id)
     const last = jobs.at(-1)
-    const waiting = stage.deps.filter((id) => {
-      const previous = s.assignments.filter((j) => j.ticket === t.id && j.stage.id === id).at(-1)
-      return (
-        previous?.receipt.state !== 'done' || (previous.stage.complete === '需登记证据' && !previous.result)
-      )
-    })
     const missing = stage.inputs.filter((k) => !t.inputs[k])
-    return { stage, last, waiting, missing, jobs }
+    const pending = s.pending.some((item) => item.job?.ticket === t.id && item.job.stage.id === stage.id)
+    const completed =
+      !pending && last?.receipt.state === 'done' && (last.stage.complete !== '需登记证据' || !!last.result)
+    return {
+      stage,
+      last,
+      waiting: [] as string[],
+      missing,
+      jobs,
+      completed,
+      manual: undefined as ManualStage | undefined,
+      basis: '',
+      pending,
+    }
   })
+  // 编辑器允许调整列表顺序，因此按依赖求值，不能假设前置阶段一定排在列表前面。
+  const seen = new Set<string>()
+  const visit = (row: (typeof rows)[number]) => {
+    const { stage, last, pending } = row
+    if (seen.has(stage.id)) return
+    seen.add(stage.id)
+    const parents = rows.filter((x) => stage.deps.includes(x.stage.id))
+    for (const parent of parents) visit(parent)
+    row.waiting = parents.filter((x) => !x.completed || x.waiting.length).map((x) => x.stage.id)
+    if (stage.independent !== false) return
+    const target = find(s.projects, m.targets[stage.id] || p.id, '目标仓库')
+    const previous = m.manual?.filter((x) => x.stage === stage.id).at(-1)
+    // 只对当前版本、会话、源码范围、输入版本和相同的前置结论生效。旧记录继续保留供回看。
+    const effective = target === p ? values : targetSettings(s, p, i, m, target)
+    const override = target === p ? undefined : (effective.stages as Stage[]).find((x) => x.id === stage.id)
+    row.basis = JSON.stringify([
+      i.id,
+      i.workspace,
+      m.manager,
+      t.id,
+      t.scope,
+      t.title,
+      t.owner,
+      t.members,
+      t.work,
+      t.inputs,
+      m.provider,
+      target.id,
+      target.root,
+      target.branch,
+      target.enabled,
+      override,
+      stage,
+      effective.workflow,
+      last?.id,
+      parents.map((x) => x.manual?.id ?? x.last?.id),
+    ])
+    if (
+      !pending &&
+      (!last || last.receipt.state === 'done') &&
+      !row.waiting.length &&
+      !row.missing.length &&
+      previous?.basis === row.basis
+    )
+      row.manual = previous
+    row.completed = !!row.manual
+  }
+  rows.forEach(visit)
+  return rows
+}
+
+function targetManual(s: Snapshot, p: Project, i: Iteration, m: Management, target: Project, id: string) {
+  const config = targetSettings(s, p, i, m, target)
+  return (config.stages as Stage[]).find((x) => x.id === id)?.independent === false
 }

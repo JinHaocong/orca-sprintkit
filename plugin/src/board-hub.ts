@@ -6,7 +6,7 @@ import { boardView, version, type BoardRequest, type Selection, type BoardResult
 import { bookmark, verifyBookmark } from './board-file.ts'
 
 /** 选择只是视图状态，不写账本。始终用迭代 ID 和项目 ID，切换版本时不改其他标签的目标。 */
-export function boardHub(orca: OrcaWorkerApi, core: Core) {
+export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => void) {
   const choices = new Map<string, Selection>()
   const opening = new Map<string, Promise<string>>()
   let active = '',
@@ -53,11 +53,13 @@ export function boardHub(orca: OrcaWorkerApi, core: Core) {
       const s = answer.state
       changed(s)
       if (input.op === 'focus') {
+        dismissCenter?.()
         const i = version(s, input.target)
         if (active !== i.id) publish(i)
         return { message: '已定位版本', revision: s.revision }
       }
       if (input.op === 'choose') {
+        dismissCenter?.()
         ensure(input.revision === s.revision, '数据已更新，请刷新后重新选择')
         const x = input.selection,
           i = version(s, x)

@@ -1,4 +1,5 @@
 import type { BoardView, Card, Step } from './board-model.ts'
+import { connectDetail } from './center-detail.ts'
 import type { Catalog, Args } from './domain.ts'
 import { invitation, wizardFrame } from './wizard-frame.ts'
 import {
@@ -37,7 +38,8 @@ const tabs = ['概览', '迭代', '流程', '设置']
 const separator = '<div class="sep"></div>'
 const more = btn('more', icon(60028, 18), '', '更多操作')
 const openBoard = btn('launch', '打开看板 ↗', 'tinted')
-const guide = '<p>要建立总管、派工或登记验收，请打开右栏对勾图标「SprintKit · 管理与验收」。</p>'
+const guide =
+  '<p>从标签栏「＋ → SprintKit · 配置中心」管理工作流、命名、模板和偏好。建立总管、派工与验收在右侧对勾「管理与验收」。</p>'
 const labels: Record<string, string> = {
   codex: 'Codex',
   high: '高 · high',
@@ -199,7 +201,8 @@ function page(v: BoardView) {
       invitation(v.guide, true) +
       `<div class="stack"><h2>看板入口</h2><p>${esc(v.projectName + ' · ' + v.version)}</p>
  <p>临时查看可点标签栏「＋ → SprintKit · 临时看板」，无需保存。打开现有标签可点卡片恢复联动。</p>
- <p>要用状态栏或快捷键定位固定入口，请导出到本版本工作区内你选定的专用位置，再填相对路径绑定。仅保存版本指纹。</p>
+ <p>在配置中心开启自动绑定，或下方直接创建本迭代的入口。也可另存后手动绑定。仅保存版本指纹。</p>
+ ${v.workspace && !v.path ? btn('autoBoard', '创建并绑定看板入口', 'action main') : ''}
  ${btn('export', '另存为入口文件', 'action')}${btn('bind', v.path ? '修改或取消绑定' : '绑定已有入口', 'action')}<p>${esc(v.path || '尚未绑定')}</p>
  ${openBoard}<p>命令面板 → SprintKit · 打开看板<br>默认快捷键 Mod + Alt + Shift + B</p>${guide}</div>`
     )
@@ -473,6 +476,15 @@ actions(async (action, value) => {
       else notice('已取消保存')
       return
     }
+    case 'autoBoard':
+      form(
+        '创建并绑定看板入口',
+        '<p>在本版本工作区根目录创建或复用专用文件，不覆盖已有文件。</p>',
+        '检查并预览',
+        (_data, token) => query(v, 'boardPath', { auto: true }, token),
+        reload,
+      )
+      return
     case 'bind':
       form(
         '绑定已有入口',
@@ -489,4 +501,5 @@ orca.plugin.on('changed', ({ revision }) => {
   if (!view || revision > view.revision) void refresh().catch(fail)
 })
 orca.plugin.on('selection', () => void refresh(true).catch(fail))
+connectDetail(root, () => !dirty() && !wizard.active() && !document.querySelector('dialog[open]'))
 void refresh().catch(fail)

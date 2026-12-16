@@ -116,7 +116,7 @@ function Detail() {
           </Row>
           <Text muted>{m.manager ? '已绑定需求总管' : '可先登记验收和关联资料'}</Text>
           {!!m.pause && <Text tone="warning">{m.pause}</Text>}
-          {items.some((x) => x.stage.auto) || m.automation
+          {items.some((x) => x.stage.independent !== false && x.stage.auto) || m.automation
             ? button(m.automation ? '停止自动推进' : '授权本需求自动推进', () =>
                 request('automate', { ...target, enabled: !m.automation }),
               )
@@ -172,11 +172,21 @@ function Detail() {
           {field('env', '共享环境（可选）')}
           {field('data', '测试数据标识（可选）')}
           {field('note', '本次说明或返工要求')}
-          {items.map(({ stage, last, waiting, missing }) => (
+          {items.map(({ stage, last, waiting, missing, manual }) => (
             <Collapsible
               key={stage.id}
               title={stage.label}
-              description={last ? stages[last.receipt.state] : '待启动'}
+              description={
+                stage.independent === false
+                  ? manual
+                    ? '已手工登记'
+                    : last && last.receipt.state !== 'done'
+                      ? stages[last.receipt.state]
+                      : '待手工登记'
+                  : last
+                    ? stages[last.receipt.state]
+                    : '待启动'
+              }
             >
               <Stack gap="xs">
                 {(!!waiting.length || !!missing.length) && (
@@ -190,10 +200,59 @@ function Detail() {
                 )}
                 <Text muted>
                   {s.projects.find((p) => p.id === (m.targets[stage.id] || i.project))?.name} ·{' '}
-                  {stage.model || '继承模型'} · {stage.write ? '可写 ' + stage.paths.join('、') : '只读'}
+                  {stage.independent === false ? '需求总管手工跟进' : stage.model || '继承模型'} ·{' '}
+                  {stage.write ? '可写 ' + stage.paths.join('、') : '只读'}
                 </Text>
+                {stage.independent === false && (
+                  <Stack gap="xs">
+                    <Text muted>
+                      请在原需求总管会话中跟进。登记阶段证据不会启动 Worker，产品验收须另行登记。
+                    </Text>
+                    {m.manager && button('打开原需求总管', () => request('open', target))}
+                    {manual ? (
+                      <Text>
+                        {manual.at} · {manual.evidence}
+                      </Text>
+                    ) : (
+                      <Stack gap="xs">
+                        {m.manual?.some((row) => row.stage === stage.id) && (
+                          <Text tone="warning">旧凭证已失效，请按当前范围重新核对。</Text>
+                        )}
+                        {last && last.receipt.state !== 'done' && (
+                          <Text tone="warning">
+                            请先核对原 Worker 回执。原任务失败时请恢复独立执行并重试。
+                          </Text>
+                        )}
+                        {field(
+                          'manual.' + t.id + '.' + stage.id,
+                          '手工阶段证据',
+                          '',
+                          '输入实际结果和可核对的证据位置',
+                          true,
+                        )}
+                        {button(
+                          '预览登记完成',
+                          () =>
+                            request('manualStage', {
+                              ...target,
+                              stage: stage.id,
+                              evidence: value('manual.' + t.id + '.' + stage.id),
+                            }),
+                          true,
+                          !m.manager ||
+                            !!waiting.length ||
+                            !!missing.length ||
+                            !value('manual.' + t.id + '.' + stage.id).trim() ||
+                            (!!last && last.receipt.state !== 'done') ||
+                            s.pending.some((r) => r.job?.ticket === t.id),
+                        )}
+                      </Stack>
+                    )}
+                  </Stack>
+                )}
                 <Row wrap>
-                  {(!last || ['done', 'failed'].includes(last.receipt.state)) &&
+                  {stage.independent !== false &&
+                    (!last || ['done', 'failed'].includes(last.receipt.state)) &&
                     m.executor !== 'plugin' &&
                     !s.pending.some((row) => row.job?.ticket === t.id) &&
                     button(
@@ -213,7 +272,8 @@ function Detail() {
                       true,
                       !m.manager || !!waiting.length || !!missing.length,
                     )}
-                  {m.executor !== 'manager' &&
+                  {stage.independent !== false &&
+                    m.executor !== 'manager' &&
                     !s.pending.some((row) => row.job?.ticket === t.id) &&
                     (!last || ['done', 'failed'].includes(last.receipt.state)) &&
                     button(
@@ -299,6 +359,11 @@ function Detail() {
                   {j.receipt.retained ? '已保留' : '保留状态待核对'} · {j.result || '待补证据'}
                 </Text>
               ))}
+              {m.manual?.slice(-12).map((record) => (
+                <Text key={record.id}>
+                  手工登记 · {record.label} · {record.at} · {record.evidence}
+                </Text>
+              ))}
             </Stack>
           </Collapsible>
         </Stack>
@@ -329,6 +394,7 @@ function Detail() {
                 verify && t.routes.some((y) => !y.done && y.to === 'implement' && y.criterion === x.criterion)
               const possible = items.filter(
                 ({ stage, last }) =>
+                  stage.independent !== false &&
                   stage.reuse &&
                   last?.receipt.state === 'done' &&
                   (verify ? stage.id === 'verify' : stage.write),

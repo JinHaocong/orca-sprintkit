@@ -288,7 +288,7 @@ export function Workflow() {
   const model = value(prefix + 'model', current.model)
   const fields = Object.entries(stageLabels).map(([k, base]) => {
     const label = base + ' · ' + sources['role.' + current.id + '.' + k]
-    const v = current[k as keyof Stage]
+    const v = k === 'independent' ? current.independent !== false : current[k as keyof Stage]
     const initial = Array.isArray(v) ? v.join(',') : String(v)
     const name = prefix + k,
       raw = value(name, initial)
@@ -405,6 +405,7 @@ export function Workflow() {
       <Collapsible title="自动化与会话">
         <Stack>
           {input('auto')}
+          {input('independent')}
           {input('keep')}
           {input('reuse')}
         </Stack>
@@ -769,6 +770,7 @@ export function Preferences() {
       >
         <Stack>
           <Text>MCP · {s.bridge ? '本机桥接已开启，客户端需单独核实' : '已关闭'}</Text>
+          <Text muted>插件自动登记服务。到「配置中心 → 偏好设置 → 本机 MCP」核对注册、桥接和客户端状态。</Text>
           {button(s.bridge ? '关闭 MCP' : '开启本机 MCP', () => request('bridge', { enabled: !s.bridge }))}
           {s.bridge && s.current && (
             <Stack>

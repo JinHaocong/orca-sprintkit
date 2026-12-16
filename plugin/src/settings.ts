@@ -50,11 +50,13 @@ export const stageLabels: RecordMap = {
   side: '执行范围',
   enabled: '启用',
   auto: '自动推进',
+  independent: '独立 Worker 执行',
   keep: '完成保留',
   reuse: '复用会话',
   write: '可写入',
 }
 export interface Stage {
+  independent?: boolean
   id: string
   label: string
   deps: string[]
@@ -131,7 +133,18 @@ const standard: Stage[] = [
     prompt: '逐编号给出预期、实际、输入修订、基线、环境、证据和责任人。',
   },
 ]
+export const preferences: Record<string, readonly string[]> = {
+  roleDuration: ['once', 'day', 'week', 'iteration', 'manual'],
+  browser: ['跟随宿主', 'ego lite'],
+  taskSource: ['galaxia', 'yuque', 'manual'],
+  replyStyle: ['跟随宿主', '中文 · 简洁', '中文 · 详细'],
+}
 export const defaultFields = {
+  roleDuration: 'day',
+  autoBoard: false,
+  browser: '跟随宿主',
+  taskSource: 'galaxia',
+  replyStyle: '跟随宿主',
   ...Object.fromEntries(Object.entries(names).map(([k, v]) => ['name.' + k, v])),
   ...Object.fromEntries(Object.entries(templates).map(([k, v]) => ['report.' + k, v])),
   'bot.purpose': '查重、创建或找回迭代入口并交接，不执行需求。',
@@ -169,6 +182,9 @@ export const presets: Record<string, Args> = {
     workflow: 'Standard',
   },
   'Fullstack + Matt': {
+    browser: 'ego lite',
+    replyStyle: '中文 · 简洁',
+    taskSource: 'galaxia',
     workflow: 'Matt',
     stages: standard.map((s, i) => ({
       ...s,
@@ -225,6 +241,7 @@ export function graph(stages: Stage[]): void {
   }
   for (const s of stages) {
     ensure(/^[a-zA-Z][\w-]{0,47}$/.test(str(s.id, '阶段 ID')), '阶段 ID 须为字母开头的英文标识')
+    ensure(s.independent === undefined || typeof s.independent === 'boolean', '无效的阶段执行模式')
     for (const [key, v] of Object.entries(stage('a', 'a'))) {
       const field = s[key as keyof Stage]
       ensure(
@@ -235,7 +252,7 @@ export function graph(stages: Stage[]): void {
       )
     }
     ensure(
-      Object.keys(s).every((k) => Object.hasOwn(stage('a', 'a'), k)),
+      Object.keys(s).every((k) => k === 'independent' || Object.hasOwn(stage('a', 'a'), k)),
       '未知阶段字段',
     )
     str(s.label, '名称')
@@ -265,6 +282,8 @@ export function validate(fields: Args) {
     else if (key.startsWith('report.')) validateTemplate(value as Template)
     else {
       ensure(typeof value === typeof defaultFields[key], '配置类型错误 ' + key)
+      if (Object.hasOwn(preferences, key))
+        ensure(preferences[key].includes(String(value)), '不支持的偏好值 ' + key)
       if (key.startsWith('name.'))
         formatName(str(value, key), { version: 'R12', title: '搜索', stage: '实现', id: 'S01' })
       if (key === 'hour')

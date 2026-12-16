@@ -4,10 +4,19 @@
     <meta charset="utf-8" />
     <title>阶段排序</title>
     <style>
+      html {
+        color-scheme: light dark;
+      }
+      html.light {
+        color-scheme: light;
+      }
+      html.dark {
+        color-scheme: dark;
+      }
       body {
         font: 13px/1.6 var(--orca-font-sans, system-ui);
-        color: var(--orca-foreground);
-        background: var(--orca-background);
+        color: var(--orca-foreground, CanvasText);
+        background: var(--orca-background, Canvas);
         margin: 14px;
       }
       h1 {
@@ -15,7 +24,7 @@
       }
       p,
       small {
-        color: var(--orca-muted-foreground);
+        color: var(--orca-muted-foreground, inherit);
         overflow-wrap: anywhere;
       }
       ol {
@@ -29,8 +38,9 @@
         margin: 8px 0;
         padding: 10px;
         border-radius: 8px;
-        border: 1px solid var(--orca-border);
-        background: var(--orca-card);
+        border: 1px solid var(--orca-border, ButtonBorder);
+        background: var(--orca-card, transparent);
+        color: var(--orca-card-foreground, inherit);
         cursor: grab;
       }
       li > div {
@@ -38,23 +48,37 @@
         overflow-wrap: anywhere;
       }
       li.over {
-        border-color: var(--orca-primary);
+        border-color: var(--orca-primary, currentColor);
+        background: var(--orca-accent, var(--orca-card, transparent));
+        color: var(--orca-accent-foreground, var(--orca-card-foreground, inherit));
+      }
+      li.over small {
+        color: inherit;
       }
       button {
         font: inherit;
-        color: inherit;
+        color: var(--orca-secondary-foreground, ButtonText);
         padding: 4px 8px;
-        background: var(--orca-secondary);
+        background: var(--orca-secondary, ButtonFace);
         border: 0;
         border-radius: 6px;
         cursor: pointer;
       }
+      button:enabled:hover {
+        background: var(--orca-accent, var(--orca-secondary, ButtonFace));
+        color: var(--orca-accent-foreground, var(--orca-secondary-foreground, ButtonText));
+      }
+      button:focus-visible {
+        outline: 2px solid var(--orca-ring, Highlight);
+        outline-offset: 2px;
+      }
       button:disabled {
         opacity: 0.5;
+        cursor: default;
       }
       #save {
-        background: var(--orca-primary);
-        color: var(--orca-primary-foreground);
+        background: var(--orca-primary, Highlight);
+        color: var(--orca-primary-foreground, HighlightText);
       }
       small {
         display: block;

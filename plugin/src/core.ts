@@ -1,6 +1,16 @@
 import { roleAction, confirmOrder, isBound } from './roles.ts'
+import {
+  authorize,
+  checkGrant,
+  duration,
+  finishPermit,
+  hasAccess,
+  permitLabel,
+  revoke,
+  shorten,
+} from './role-access.ts'
 import { settingsText, clean, fieldsText, short } from './words.ts'
-import { verifyBookmark } from './board-file.ts'
+import { verifyBookmark, autoBoard, boardOffer, boardName, createBoard } from './board-file.ts'
 import { progress } from './setup.ts'
 import { planSetup, planOffer, planBot, proposal } from './onboarding.ts'
 import { randomUUID } from 'node:crypto'
@@ -24,7 +34,7 @@ import {
   textMap,
   type Inventory,
 } from './projects.ts'
-import { active, attach, prepare, grant } from './scheduler.ts'
+import { active, attach, prepare, grant, manualStage } from './scheduler.ts'
 import { ensure, formatName, plain, str, presets, validate } from './settings.ts'
 import {
   context,
@@ -150,7 +160,10 @@ export class Core {
           )
           if (item?.job) {
             const i = find(s.iterations, item.job.iteration, '原版本')
-            ensure(transport === 'mcp' ? s.bridge : Number(i.roleUntil) > Date.now(), '角色通道未授权')
+            ensure(
+              (transport !== 'mcp' || s.bridge) && hasAccess(i, { kind: 'stage', id: item.job.id }),
+              '角色通道未授权',
+            )
             const job = await confirmOrder(s, item, this.environment())
             if (!active(job)) this.archiveStage(s, job, new Date())
             await this.repo.save(s, 'collect', job.ticket, '首次读取前核实阶段归属')
@@ -255,10 +268,13 @@ export class Core {
             ),
             '执行未通过或身份待核对',
           )
-          const { t } = context(s, { ticket })
+          const { t, i } = context(s, { ticket })
+          if (i && (m.executor === 'manager' || (!m.executor && i.layered)))
+            ensure(hasAccess(i, undefined, now.getTime()), '本版角色授权失效，请重新核对自动推进')
           if (!t || Object.keys(t.blocks).length || s.assignments.filter(active).length >= 2) continue
           const candidate = pipeline(s, { ticket }).find(
             (row) =>
+              row.stage.independent !== false &&
               row.stage.auto &&
               row.stage.start !== '需手动确认' &&
               !row.last &&
@@ -745,9 +761,11 @@ export class Core {
           ensure(p?.enabled, '请选择启用的项目')
           const version = str(a.version, '版本')
           const old = s.iterations.find((x) => x.project === p.id && x.version === version)
+          const proposed = hash([p.id, version]).slice(0, 32)
+          ensure(old || !s.iterations.some((row) => row.id === proposed), '版本曾经改名，请核对原 ID')
           const entry = old ?? {
             project: p.id,
-            id: randomUUID(),
+            id: proposed,
             version,
             workspace: sharedId(p.workspace) ? '' : p.workspace,
             selector: sharedId(p.workspace) ? '' : p.selector,
@@ -775,6 +793,9 @@ export class Core {
           )
           i.period = { start, end }
           detail = i.version + ' 周期 ' + start + ' 至 ' + end
+          const previous = i.roleUntil
+          shorten(i)
+          if (i.roleUntil !== previous) detail += '，角色权限同步缩短至该截止日'
           break
         }
         case 'question': {
@@ -787,6 +808,31 @@ export class Core {
           break
         }
         case 'boardPath': {
+          if (a.auto !== undefined) {
+            ensure(
+              origin === 'panel' &&
+                i &&
+                p &&
+                a.iteration === i.id &&
+                i.workspace &&
+                a.auto === true &&
+                a.path === undefined &&
+                !a.once,
+              '请选择已绑定的本机工作区',
+            )
+            ensure(!i.boardPath || i.boardPath === boardName(i), '已有自定义入口，请核对原绑定')
+            detail =
+              p.name +
+              ' · ' +
+              i.version +
+              ' 工作区根目录创建或复用 ' +
+              boardName(i) +
+              ' 并绑定，不覆盖已有文件'
+            after = async () => {
+              await createBoard(s, p, i, env)
+            }
+            break
+          }
           ensure(
             origin === 'panel' && i && p && a.iteration === i.id && typeof a.path === 'string',
             '请在迭代协作中选择入口',
@@ -827,6 +873,20 @@ export class Core {
         }
         case 'config': {
           detail = configure(s, a)
+          if (
+            origin === 'panel' &&
+            a.level === 'iteration' &&
+            !a.once &&
+            i?.workspace &&
+            p &&
+            !i.boardPath &&
+            (a.fields as Args | undefined)?.autoBoard === true
+          ) {
+            detail += '\n' + boardOffer(i, { autoBoard: true })
+            after = async () => {
+              await autoBoard(s, p, i, env)
+            }
+          }
           if (
             p &&
             (a.level === undefined || a.level === 'project') &&
@@ -869,28 +929,41 @@ export class Core {
         }
         case 'authorizeRoles': {
           ensure(
-            p?.enabled && i && a.iteration === i.id && typeof a.enabled === 'boolean',
+            p &&
+              i &&
+              a.iteration === i.id &&
+              !a.ticket &&
+              (!a.level || a.level === 'iteration') &&
+              !a.once &&
+              typeof a.enabled === 'boolean' &&
+              (a.end === undefined || a.end === true) &&
+              (a.reopen === undefined || a.reopen === true) &&
+              !((a.end || a.reopen) && a.enabled) &&
+              !(a.end && a.reopen),
             '请明确版本和授权',
           )
-          detail = a.enabled
-            ? '允许本机同账户的配套 Skill 按绑定角色访问本版 24 小时。使用独立本机套接字，不开启 MCP，不自动派工。'
-            : '关闭本版角色通道，暂停自动推进，撤销尚未执行的建会话交接。保留已派任务与待核对回执。'
+          detail = p.name + ' · ' + i.version + ' · '
           if (a.enabled) {
-            i.roleUntil = Date.now() + 86400000
+            ensure(p.enabled && p.host === 'local', '仅可授权已启用的本机项目')
+            const mode = duration(values.roleDuration)
+            authorize(i, mode)
+            detail +=
+              '允许本机同账户的配套 Skill 按绑定角色访问本版 · ' +
+              permitLabel(i, mode) +
+              '。使用独立本机套接字，不开启 MCP，不自动派工。'
             after = async () => {
               await env.enableRoles?.()
             }
+          } else if (a.reopen) {
+            ensure(i.rolesEnded, '本版角色协作尚未结束')
+            delete i.rolesEnded
+            detail += '重新开放角色协作，不恢复原授权或自动推进。'
           } else {
-            delete i.roleUntil
-            delete i.delegation
-            i.layered = false
-            for (const row of s.ledger.tickets.filter((x) => x.iteration === i.id)) {
-              const m = s.management[row.id]
-              if (m.automation) {
-                m.automation = ''
-                m.pause = '本版角色授权已撤销，请重新核对自动推进。'
-              }
-            }
+            revoke(s, i)
+            if (a.end) i.rolesEnded = true
+            detail +=
+              (a.end ? '结束本版角色协作，重新开放前不可授权。' : '撤销本版角色授权。') +
+              '暂停自动推进，撤销尚未执行的交接与阶段委托。保留已派任务、会话与待核对回执。'
           }
           break
         }
@@ -921,7 +994,7 @@ export class Core {
               t.id,
             )
             proof = plan.proof
-            detail = '交由迭代总管按编号核对 ' + name + '，仅处理这一项。使用同账户角色通道 24 小时。'
+            detail = '交由迭代总管按编号核对 ' + name + '，仅处理这一项。\n' + plan.detail
             after = async () => {
               data = await plan.run()
             }
@@ -986,11 +1059,13 @@ export class Core {
           ensure(t && i, '请选择需求')
           const m = s.management[t.id]
           const allowed = pipeline(s, a)
-            .filter((x) => x.stage.auto)
+            .filter((x) => x.stage.independent !== false && x.stage.auto)
             .map((x) => x.stage)
           if (a.enabled === true) {
             ensure(m.manager && i.selector, '请先建立需求总管')
             ensure(allowed.length, '请先为至少一个阶段启用自动推进')
+            if ((i.layered && !m.executor) || m.executor === 'manager')
+              ensure(hasAccess(i), '请先核对本版角色授权。仅本次操作不能授权后续自动推进。')
             m.automation = grant(s, t.id)
             detail =
               '授权 ' +
@@ -998,7 +1073,7 @@ export class Core {
               ' 在后台按前置条件执行，可能消耗模型额度。范围变化暂停。' +
               allowed.map((x) => x.label).join('、') +
               ((i.layered && !m.executor) || m.executor === 'manager'
-                ? '。按阶段向需求总管发单并授权角色通道 24 小时。'
+                ? '。按阶段交给需求总管。沿用当前角色授权，不自动续期，失效后暂停。'
                 : '。由插件以自身身份提交。')
           } else {
             m.automation = ''
@@ -1025,6 +1100,34 @@ export class Core {
           )
           row.receipt = str(a.receipt, '外部回执')
           detail = '登记 ' + short(row.destination) + ' 的外部回执'
+          break
+        }
+        case 'manualStage': {
+          ensure(
+            origin === 'panel' &&
+              t &&
+              i &&
+              p?.enabled &&
+              p.host === 'local' &&
+              a.ticket === t.id &&
+              !a.once &&
+              !a.level,
+            '请在管理与验收面板明确选择原需求和阶段',
+          )
+          const owner = s.management[t.id].manager
+          ensure(owner && i.workspace && i.selector, '请先绑定原工作区和需求总管')
+          const w = await resolveWorkspace(s, p, i, i.workspace, env)
+          ensure(selector(w) === i.selector, '工作区映射失效，请先核对')
+          ensure((await this.native.show(owner, i.workspace)) === owner, '原需求总管归属变化，请重新核对')
+          const { stage, target: destination, record } = await manualStage(s, a)
+          proof = hash([record.basis, record.evidence])
+          detail = [
+            '登记手工阶段完成 · ' + i.version + ' · ' + t.id + ' ' + short(t.title),
+            stage.label + ' · ' + destination.name + ' · ' + stage.complete,
+            '证据 ' + clean(record.evidence),
+            '仅确认本阶段完成，不派工、不发消息、不代替产品验收。' +
+              (s.management[t.id].automation ? '已有自动推进授权，后续独立阶段可能按条件启动。' : ''),
+          ].join('\n')
           break
         }
         case 'dispatch': {
@@ -1070,8 +1173,15 @@ export class Core {
             .filter(Boolean)
             .join('\n')
           if (via) {
+            const access = duration(context(s, { iteration: i.id }).values.roleDuration)
+            if (origin === 'scheduler') ensure(hasAccess(i), '角色授权失效，自动推进停止')
+            else checkGrant(i, access)
             detail +=
-              '\n交由原需求总管本人提交一个阶段。需配套 Skill，授权本机同账户角色通道 24 小时，不开启 MCP。未回执先核对。'
+              '\n交由原需求总管本人提交一个阶段。需配套 Skill，' +
+              (origin === 'scheduler'
+                ? '沿用已有角色授权'
+                : '授权本机同账户角色通道 ' + permitLabel(i, access)) +
+              '，不开启 MCP。未回执先核对。'
             const ref = randomUUID().slice(0, 8)
             job.ref = ref
             start.spec = managerSpec(start, ref)
@@ -1082,7 +1192,7 @@ export class Core {
             pendingOrder = { ref, start, mode, phase: 'waiting', args: structuredClone(a) }
             after = async () => {
               const pending = s.pending.find((row) => row.key === hostKey)!
-              i.roleUntil = Date.now() + 86400000
+              if (origin !== 'scheduler') authorize(i, access, { kind: 'stage', id: job.id })
               await env.enableRoles?.()
               await this.repo.save(s, 'authorized', job.ticket, '已授权原需求总管本人提交')
               try {
@@ -1092,7 +1202,10 @@ export class Core {
                 )
               } catch (e) {
                 pending.requestId = this.native.requestOf(e)
-                if (this.native.denied(e)) pending.order!.phase = 'refused'
+                if (this.native.denied(e)) {
+                  pending.order!.phase = 'refused'
+                  finishPermit(i, { kind: 'stage', id: job.id })
+                }
                 await this.repo.save(s, 'waiting', job.ticket, '阶段委托待核对')
                 throw e
               }
@@ -1212,7 +1325,11 @@ export class Core {
           s.bridge = a.enabled
           detail =
             (s.bridge ? '开启' : '关闭') +
-            '本机 MCP。同一系统账户的本地客户端可读取项目并按确认流程调用操作。'
+            '本机 MCP（适用于本机所有项目）。' +
+            (s.bridge
+              ? '将校验同版启动文件并保存在本机账户的私有目录。同一账户的客户端可访问项目并按确认流程操作。'
+              : '断开本机管理通道，保留 Orca 中的插件声明。') +
+            '不改变各迭代角色授权。'
           break
         }
         case 'backup':
@@ -1250,6 +1367,11 @@ export class Core {
             ensure(a.absent === true, '请先核对交接回执，不能直接解除占位')
           if (item.order && a.absent === true) {
             ensure(['waiting', 'ready', 'refused'].includes(item.order.phase), '请求可能已提交，不能解除占位')
+            if (item.job)
+              finishPermit(find(s.iterations, item.job.iteration, '原版本'), {
+                kind: 'stage',
+                id: item.job.id,
+              })
             if (item.order.phase === 'waiting' && item.job && item.requestId)
               await this.native.verifyShare(item.job.manager, item.requestId)
             ensure(a.cancel === true || item.order.phase === 'refused', '请明确撤销尚未领取的阶段授权')
@@ -1296,6 +1418,25 @@ export class Core {
         default:
           throw Error('不支持的操作 ' + op)
       }
+    // 仅在用户确认的工作区绑定动作中创建文件。视图刷新、只读登记和配置导入不触碰目录。
+    if (
+      (op === 'bind' && i) ||
+      (op === 'setup' && a.action === 'entry' && a.workspace) ||
+      op === 'iteration'
+    ) {
+      const current = op === 'bind' ? i : s.iterations.find((row) => row.id === s.current)
+      if (current?.workspace && p && current.project === p.id) {
+        const offer = boardOffer(current, context(s, { iteration: current.id }).values)
+        if (offer) {
+          detail += '\n' + offer
+          const prior = after
+          after = async () => {
+            await prior?.()
+            await autoBoard(s, p, current, env)
+          }
+        }
+      }
+    }
     if (hostKey)
       ensure(!s.pending.some((x) => x.key === hostKey), '上次结果未知，请先核对原记录，禁止重复执行')
     const signature = hash([fingerprint, detail, proof])

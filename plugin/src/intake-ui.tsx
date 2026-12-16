@@ -1,4 +1,5 @@
 import { projectBot } from './setup.ts'
+import { duration, roleDurations } from './role-access.ts'
 import { read, Stack, Row, Text, Collapsible, Select, Button, Checkbox, CodeView, shell } from 'orca'
 import { button, field, here, request, value, select, put, toggle, results, clip } from './ui.tsx'
 import { kinds, allLinks } from './links.ts'
@@ -112,6 +113,10 @@ export function Intake() {
   const mode = value('mode', target?.workspace ? 'existing' : 'record')
   const pending = s.pending.find((x) => x.shared && x.shared.iteration === target?.id)?.shared
   const settings = context(s, target ? { iteration: target.id } : { project: p.id }).values
+  const access = duration(settings.roleDuration)
+  const sourceLabels = { galaxia: 'Galaxia 个人任务链接（可选）', yuque: '语雀看板链接（可选）' }
+  const sourceKeys = Object.keys(sourceLabels) as (keyof typeof sourceLabels)[]
+  if (settings.taskSource === 'yuque') sourceKeys.reverse()
   const list =
     (read(results).inventory as Inventory | undefined)?.workspaces.filter(
       (w) => (!w.hostId || w.hostId === 'local') && w.path === (target?.versionPath || p.root),
@@ -129,6 +134,23 @@ export function Intake() {
         ? 'iteration'
         : 'plugin'
   const routed = value('handover', route)
+  const bindingKey = 'reuse.' + JSON.stringify([p.id, target?.id ?? version.trim()]) + '.'
+  const candidates = [
+    ...(!target?.manager ? [['iteration', '迭代总管']] : []),
+    ...s.ledger.tickets
+      .filter((row) => row.iteration === target?.id && !s.management[row.id].manager)
+      .map((row) => [row.id, row.id + ' · ' + clip(row.title, 28)]),
+  ]
+  const choice = value(bindingKey + 'choice', candidates[0]?.[0] ?? '')
+  const selected = candidates.find(([id]) => id === choice)
+  const bindings = Object.fromEntries(
+    candidates.flatMap(([id]) => {
+      const address = value(bindingKey + id).trim()
+      if (!address) return []
+      return [[id, address.startsWith('orca_session_id:') ? address : 'orca_session_id:' + address]]
+    }),
+  )
+  const advanced = value(bindingKey + 'advanced') === 'true'
   const init = () => {
     const links = Object.entries(kinds)
       .filter(([k]) => value('init.' + k))
@@ -178,15 +200,25 @@ export function Intake() {
         ? { replay: true }
         : {}),
       ...(mode !== 'record' && value('managers') ? { createManagers: value('managers') === 'true' } : {}),
-      ...(mode !== 'record' && value('bindings') ? { bindings: JSON.parse(value('bindings')) } : {}),
+      ...(mode === 'record'
+        ? {}
+        : advanced
+          ? { bindings: JSON.parse(value(bindingKey + 'json') || '{}') }
+          : Object.keys(bindings).length
+            ? { bindings }
+            : {}),
     })
   }
   return (
     <Collapsible title={i ? '初始化或继续交接' : '初始化迭代'} defaultOpen={!i}>
       <Stack gap="sm">
         {field('version', '版本号', i?.version || '', '例如 R12')}
-        {field('init.galaxia', 'Galaxia 个人任务链接（可选）')}
-        {field('init.yuque', '语雀看板链接（可选）')}
+        {settings.taskSource === 'manual' && (
+          <Text muted>
+            首选手工分工。在「任务数据」选择「手工分工清单」，每行登记一条任务。仅放链接也可以稍后再补。
+          </Text>
+        )}
+        {sourceKeys.map((k) => field('init.' + k, sourceLabels[k]))}
         <Collapsible title="更多资料">
           <Stack>
             {Object.entries(kinds)
@@ -284,7 +316,9 @@ export function Intake() {
             <Text muted>
               {routed === 'plugin'
                 ? '不依赖 Bot 或 MCP。仅建管理会话，阶段另行授权。'
-                : '需配套 SprintKit 技能。确认后为本版开启 24 小时本机角色通道，不开启 MCP。'}
+                : '需配套 SprintKit 技能。确认后为本版开启 ' +
+                  roleDurations[access] +
+                  '本机角色通道，不开启 MCP。'}
             </Text>
             {target?.delegation && target.delegation.status !== 'done' && (
               <Text tone="warning">
@@ -292,17 +326,36 @@ export function Intake() {
                 。请勿重复投递。
               </Text>
             )}
-            {target && (
-              <Row wrap>
-                {button('授权角色读取一天', () =>
-                  request('authorizeRoles', { iteration: target.id, enabled: true }),
-                )}
-                {!!target.roleUntil &&
-                  button('撤销角色授权', () =>
-                    request('authorizeRoles', { iteration: target.id, enabled: false }),
+          </Stack>
+        )}
+        {target && (
+          <Stack gap="xs">
+            <Text muted>
+              {target.rolesEnded
+                ? '本版角色协作已结束。重新开放不会恢复此前授权。'
+                : target.roleUntil && target.roleUntil > Date.now()
+                  ? '当前授权 · ' + roleDurations[target.roleMode ?? 'day']
+                  : '本版角色通道未授权或已过期'}
+            </Text>
+            <Row wrap>
+              {target.rolesEnded
+                ? button('重新开放角色协作', () =>
+                    request('authorizeRoles', { iteration: target.id, enabled: false, reopen: true }),
+                  )
+                : access !== 'once' &&
+                  button(
+                    access === 'day' ? '授权角色读取一天' : '授权角色读取 · ' + roleDurations[access],
+                    () => request('authorizeRoles', { iteration: target.id, enabled: true }),
                   )}
-              </Row>
-            )}
+              {!!target.roleUntil &&
+                button('撤销角色授权', () =>
+                  request('authorizeRoles', { iteration: target.id, enabled: false }),
+                )}
+              {!target.rolesEnded &&
+                button('结束本版角色协作', () =>
+                  request('authorizeRoles', { iteration: target.id, enabled: false, end: true }),
+                )}
+            </Row>
           </Stack>
         )}
         {mode !== 'record' &&
@@ -314,8 +367,38 @@ export function Intake() {
         {mode !== 'record' && (
           <Collapsible title="复用已有总管（可选）">
             <Stack>
-              <Text muted>用 iteration 和内部需求编号指定已核实的会话 ID，重名时先绑定原会话。</Text>
-              {field('bindings', '会话映射 JSON', '', '{}', true)}
+              <Text muted>已绑定的会话会自动复用。只填写核实过的原会话 ID，留空沿用创建策略。</Text>
+              {toggle(bindingKey + 'advanced', '高级方式 · 批量映射 JSON')}
+              {advanced ? (
+                <Stack>
+                  <Text muted>本次仅采用下方映射。用 iteration 或内部需求编号对应完整会话地址。</Text>
+                  {field(bindingKey + 'json', '会话映射 JSON', '', '{}', true)}
+                </Stack>
+              ) : candidates.length ? (
+                <Stack>
+                  {select(
+                    bindingKey + 'choice',
+                    '选择未绑定的总管',
+                    Object.fromEntries(candidates),
+                    selected?.[0] ?? candidates[0][0],
+                  )}
+                  {selected &&
+                    field(bindingKey + selected[0], '原会话 ID', '', '支持原始 ID 或 orca_session_id 地址')}
+                  {candidates
+                    .filter(([key]) => bindings[key])
+                    .map(([key, label]) => (
+                      <Row key={key} wrap>
+                        <Text>
+                          {label} · {clip(bindings[key], 32)}
+                        </Text>
+                        {button('清除 ' + label, () => put(bindingKey + key, ''))}
+                      </Row>
+                    ))}
+                  <Text muted>可切换填写多个总管。新需求可先仅登记分工，再按需求选择会话。</Text>
+                </Stack>
+              ) : (
+                <Text muted>当前版本已有总管。新需求可先仅登记分工。</Text>
+              )}
             </Stack>
           </Collapsible>
         )}

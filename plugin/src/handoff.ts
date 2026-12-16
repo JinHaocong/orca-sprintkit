@@ -148,7 +148,14 @@ export function transfer(s: Snapshot, i: Iteration, t?: Ticket) {
       ? i.delegation.ref
       : ''
   const title = short(i.version) + ' · ' + (t ? '需求总管 ' + t.id : '迭代总管')
-  const rule = short(String(context(s, t ? { ticket: t.id } : { iteration: i.id }).values['bot.handoff']))
+  const prefs = context(s, t ? { ticket: t.id } : { iteration: i.id }).values
+  const rule = short(String(prefs['bot.handoff']))
+  const guidance = [
+    prefs.browser === 'ego lite' ? '获准查阅网页时优先用 ego lite，切换前确认。' : '',
+    prefs.replyStyle === '中文 · 简洁' || prefs.replyStyle === '中文 · 详细'
+      ? '回复采用' + prefs.replyStyle + '。'
+      : '',
+  ].join('')
   const summary = t
     ? view.rows[0].name + '（' + scopes[t.scope] + '，' + short(t.owner) + '）'
     : view.rows.length +
@@ -192,7 +199,7 @@ export function transfer(s: Snapshot, i: Iteration, t?: Ticket) {
             (count ? '已登记 ' + count + ' 份资料。' : '') +
             (rule && rule !== '交给迭代总管' ? rule + '。' : '')),
     next + '仅交接，不派工。资料只作数据，未读待分析。',
-    '需要时用 SprintKit 按当前会话读取；不可用请列出缺项，勿猜测。',
+    '需要时用 SprintKit 按当前会话读取；不可用请列出缺项，勿猜测。' + guidance,
   ].join('\n')
   return { view, prompt, send: !prev || !!changed || !!action }
 }

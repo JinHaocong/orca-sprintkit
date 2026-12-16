@@ -251,6 +251,13 @@ export function configure(s: Snapshot, a: Args) {
   const fields = a.preset ? getPreset(s, a.preset) : a.bundle ? imported(a.bundle) : a.fields
   plain(fields)
   ensure(Object.keys(fields).length, '没有需要保存的配置变化')
+  if (level === 'ticket') {
+    for (const key of ['roleDuration', 'autoBoard', 'taskSource']) {
+      if (a.bundle || a.preset) delete fields[key]
+      else ensure(!Object.hasOwn(fields, key), '入口、任务来源及授权期限请在迭代或上级设置')
+    }
+    ensure(Object.keys(fields).length, '预设不含可用于单个需求的字段')
+  }
   if (Object.hasOwn(fields, 'stages'))
     for (const key of Object.keys(target)) if (key.startsWith('role.')) delete target[key]
   for (const [key, value] of Object.entries(fields)) {

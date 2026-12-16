@@ -149,6 +149,8 @@ export class Wizard {
       throw Error(ans.error)
     }
     this.s = ans.state
+    // MCP 是本机全局设置，确认后停在当前步骤，保留项目与管家的草稿。
+    if (cmd.op === 'bridge') return
     if (cmd.op === 'project') {
       this.choose(this.s.selected, this.s.current, true)
       return
@@ -184,7 +186,10 @@ export class Wizard {
   private async act(action: string, value: string): Promise<void> {
     const { form: f, p, i, target } = this
     const setup = (action: string, args: Args = {}) => this.preview('setup', { ...target, action, ...args })
-    if (action === 'close') return this.host.leave(false)
+    if (action === 'close') {
+      this.pending = undefined
+      return this.host.leave(false)
+    }
     if (action === 'reload') {
       const ans = await this.host.request({ op: 'read' })
       if (ans.error) throw Error(ans.error)
@@ -205,6 +210,15 @@ export class Wizard {
     }
     if (this.pending) return
     switch (action) {
+      case 'bridge': {
+        ensure(
+          (this.step === 0 || this.step === 5) && (value === 'on' || value === 'off'),
+          '请核对本机 MCP 开关',
+        )
+        const enabled = value === 'on'
+        if (this.s.bridge !== enabled) return this.preview('bridge', { enabled })
+        return
+      }
       case 'more':
         f.more = f.more ? '' : 'yes'
         return

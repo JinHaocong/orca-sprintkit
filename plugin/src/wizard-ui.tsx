@@ -13,6 +13,7 @@ import {
   Input,
   Select,
   Checkbox,
+  Switch,
   Callout,
   Textarea,
   Spinner,
@@ -102,6 +103,16 @@ function control(w: Wizard, c: Control, key: string) {
           placeholder={c.hint}
           disabled={w.busy}
           onChange={change}
+        />
+      )
+    case 'bridge':
+      return (
+        <Switch
+          key={key}
+          label={c.label}
+          checked={c.enabled}
+          disabled={w.busy}
+          onChange={(enabled) => w.run('bridge', enabled ? 'on' : 'off')}
         />
       )
     case 'check':

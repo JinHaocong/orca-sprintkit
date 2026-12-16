@@ -1,16 +1,19 @@
 import { boardHub } from './board-hub.ts'
+import { centerHub } from './center-hub.ts'
 import type { OrcaWorkerApi, JsonValue } from 'orca/worker'
 import { Core } from './core.ts'
 import type { Native } from './native.ts'
 import { Bridge } from './bridge.ts'
+import { McpService } from './mcp-service.ts'
+import type { McpMonitor } from './mcp-status.ts'
 import { status } from './activity.ts'
-import type { Command, Snapshot } from './state.ts'
+import type { Command, Snapshot, Answer } from './state.ts'
 
 let release: (() => void) | undefined
 export default function activate(orca: OrcaWorkerApi) {
   return run(orca, new Bridge())
 }
-export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native) {
+export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native, monitor?: McpMonitor) {
   const roles = bridge.roles()
   const enableRoles = (): Promise<void> =>
     roles.open(async (cmd) => {
@@ -51,9 +54,25 @@ export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native) 
     },
     native,
   )
-  const updateBoard = boardHub(orca, core)
+  const mcp = new McpService(
+    bridge,
+    async (cmd) => {
+      const { caller, ...command } = cmd as Command & { caller?: string }
+      const result =
+        cmd.op === 'role' && cmd.args
+          ? await core.role(cmd.args, 'mcp')
+          : await core.client(command, caller || '')
+      await sync(await core.repo.load())
+      return result
+    },
+    monitor,
+  )
+  const dismissCenter = centerHub(orca, request)
+  const updateBoard = boardHub(orca, core, dismissCenter)
   let revision = -1
   async function sync(s: Snapshot) {
+    if (s.revision < revision) return
+    await mcp.sync(s.bridge, s.revision)
     if (s.iterations.some((i) => Number(i.roleUntil) > Date.now())) await enableRoles()
     else roles.close()
     if (s.revision <= revision) return
@@ -72,26 +91,13 @@ export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native) 
         tooltip: version.slice(0, 30) + ' · 已验收 ' + accepted + '/' + rows.length + ' · 打开看板',
       })
       .catch(() => {})
-    if (!s.bridge) {
-      bridge.close()
-      return
-    }
-    try {
-      await bridge.open(async (cmd) => {
-        const { caller, ...command } = cmd as Command & { caller?: string }
-        const result =
-          cmd.op === 'role' && cmd.args
-            ? await core.role(cmd.args, 'mcp')
-            : await core.client(command, caller || '')
-        await sync(await core.repo.load())
-        return result
-      })
-    } catch (e) {
-      revision = -1
-      throw e
-    }
   }
   async function request(cmd: Command, source = 'panel') {
+    if (cmd.op === 'mcpStatus') {
+      const state = await core.repo.load()
+      await mcp.sync(state.bridge, state.revision)
+      return { state, data: await mcp.status() } as Answer
+    }
     const answer = await core.request(cmd, source)
     // CLI 超时前可能已持久化创建意图。让另一入口也能立刻看到待核对记录。
     if (answer.error && cmd.confirm)
@@ -145,7 +151,7 @@ export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native) 
   release = () => {
     clearInterval(timer)
     roles.close()
-    bridge.close()
+    mcp.close()
   }
 }
 export function deactivate() {

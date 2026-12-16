@@ -15,7 +15,10 @@ function eventName(e: Snapshot['events'][number], tickets: Ticket[]) {
 export function status(s: Snapshot, t: Ticket) {
   const conclusion = progress(t)
   if (conclusion !== '未开始') return conclusion
-  return s.assignments.some((row) => row.ticket === t.id) ? '进行中' : conclusion
+  return s.assignments.some((row) => row.ticket === t.id) ||
+    pipeline(s, { ticket: t.id }).some((x) => x.manual)
+    ? '进行中'
+    : conclusion
 }
 export function nextStep(s: Snapshot, t: Ticket) {
   if (s.pending.some((x) => x.job?.ticket === t.id)) return '核对原阶段委托'
@@ -28,7 +31,8 @@ export function nextStep(s: Snapshot, t: Ticket) {
   const stages = pipeline(s, { ticket: t.id })
   const working = stages.find((x) => x.last?.receipt.state === 'unknown')
   if (working) return '核对 ' + working.stage.label + ' 回执'
-  const ready = stages.find((x) => !x.waiting.length && !x.last && !x.missing.length)
+  const ready = stages.find((x) => !x.completed && !x.waiting.length && !x.last && !x.missing.length)
+  if (ready?.stage.independent === false) return '手动登记' + ready.stage.label + '证据'
   if (ready) return '启动' + ready.stage.label
   const missing = stages.find((x) => !x.waiting.length && x.missing.length)
   if (missing) return '补充 ' + missing.missing.join('、')
@@ -41,13 +45,7 @@ export function ticketFacts(s: Snapshot, t: Ticket): RecordMap {
     owner: clean(t.owner),
     source: clean([t.source, ...t.aliases].join(' / ')),
     scope: scopes[t.scope],
-    progress:
-      status(s, t) +
-      ' · ' +
-      stages.filter((x) => x.last?.receipt.state === 'done').length +
-      '/' +
-      stages.length +
-      ' 阶段',
+    progress: status(s, t) + ' · ' + stages.filter((x) => x.completed).length + '/' + stages.length + ' 阶段',
     criteria:
       t.criteria.map((c) => c.id + ' ' + c.result + (c.review ? ' 待复核' : '')).join('、') || '未登记',
     inputs: fieldsText(t.inputs),

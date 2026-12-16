@@ -2,9 +2,9 @@
   "manifestVersion": 2,
   "id": "sprintkit",
   "name": "SprintKit · 迭代协作",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "license": "MIT",
-  "description": "从首次向导登记项目、版本和资料链接，在中间看板与右栏跟踪分工、阶段和验收。可按需交给迭代总管与独立需求总管。",
+  "description": "在看板跟进需求、阻塞和验收，在配置中心连线编排阶段、选择智能体与模型。分工和文档只需贴链接，按需启用 MCP 在对话中协作。",
   "icon": "assets/sprintkit-icon.png",
   "cover": {
     "path": "assets/sprintkit-cover.jpg",
@@ -12,14 +12,24 @@
   },
   "screenshots": [
     {
+      "path": "assets/center-r12.png",
+      "alt": "R12 配置中心展示六个阶段和前后端依赖。选中风险分析后右栏可以修改模型、技能、执行条件。",
+      "caption": "SprintKit 2.1 配置中心与阶段详情。使用插件实际组件、模拟宿主和示例商城数据。"
+    },
+    {
       "path": "assets/board-r12.png",
       "alt": "示例商城 R12 的十项需求分为四列。选中商品搜索后，右侧显示资料、六个阶段及模型配置。",
       "caption": "SprintKit 2.0.0 看板与右栏。使用正式版组件、模拟宿主和虚构的商城数据。"
     },
     {
-      "path": "assets/overview-guide-rc1.png",
-      "alt": "RC1 原生深色概览截图与使用说明。示例商城 R12 的三个需求已验收一个，订单导出等待接口契约，需求树可展开查看已结束的阶段",
-      "caption": "RC1 原生面板演示，使用匿名示例数据并附说明。2.0.0 的向导、看板和部分控件与图中不同。"
+      "path": "assets/workflow.png",
+      "alt": "从迭代管家、迭代总管到需求总管的交接，前后端实现分支在联调阶段合并，缺陷回到对应会话。",
+      "caption": "全栈工作流示例。按依赖派工，分别记录执行结果和验收结论。"
+    },
+    {
+      "path": "assets/architecture.png",
+      "alt": "面板、MCP 和 Skill 共用 SprintKit Core，再交给本地存储、Orca 宿主 API 和 CLI。",
+      "caption": "插件架构。面板可以独立使用，MCP 和角色接续分别授权。"
     }
   ],
   "engines": {
@@ -71,6 +81,15 @@
         ],
         "entry": "src/board.ts",
         "frame": "isolated"
+      },
+      {
+        "id": "center",
+        "title": "SprintKit · 配置中心",
+        "extensions": [
+          ".sprintkit-config"
+        ],
+        "entry": "src/center.ts",
+        "frame": "isolated"
       }
     ],
     "newFiles": [
@@ -78,6 +97,11 @@
         "id": "board",
         "title": "SprintKit · 临时看板",
         "extension": ".sprintkit-board"
+      },
+      {
+        "id": "center",
+        "title": "SprintKit · 配置中心",
+        "extension": ".sprintkit-config"
       }
     ],
     "commands": [
@@ -90,6 +114,18 @@
       {
         "command": "openBoard",
         "key": "Mod+Alt+Shift+B"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "sprintkit",
+        "command": "node",
+        "args": [
+          "--input-type=commonjs",
+          "-e",
+          "const fs = require('node:fs'), path = require('node:path'); const dir = path.join(require('node:os').homedir(), '.sprintkit'); const hash = process.argv[1], file = path.join(dir, 'mcp-' + hash + '.mjs'); function passive() { const lines = require('node:readline').createInterface({input:process.stdin}); lines.on('line', line => { const out = {jsonrpc:'2.0', id:null}; try { const {id,method,params} = JSON.parse(line); if (id === undefined) return; if (id !== null && typeof id !== 'string' && typeof id !== 'number') throw Error(); out.id = id; if (method === 'initialize') { const v = params?.protocolVersion; out.result = {protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(v) ? v : '2025-06-18', capabilities:{tools:{}}, serverInfo:{name:'sprintkit',version:\"2.1.0\"}}; } else if (method === 'tools/list') out.result = {tools:[]}; else if (method === 'ping') out.result = {}; else out.error = {code:-32601, message:'SprintKit 本机桥接未就绪，请确认授权后重新打开会话。'}; } catch { out.error = {code:-32700, message:'JSON 无效'}; } process.stdout.write(JSON.stringify(out) + '\\n'); }); } const info = p => fs.lstatSync(p, {throwIfNoEntry:false}); const privateEntry = s => s.uid === process.getuid?.() && !(s.mode & 0o077); async function launch() { if (!process.getuid) return passive(); const d = info(dir); if (!d) return passive(); if (!d.isDirectory() || !privateEntry(d)) throw Error(); const f = info(file); if (!f) return passive(); if (!f.isFile() || f.size > 524288 || !privateEntry(f)) throw Error(); if (require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== hash) throw Error(); const pointer = path.join(dir,'endpoint'), p = info(pointer); if (!p) return passive(); if (!p.isFile() || !privateEntry(p) || p.size !== 16) throw Error(); const name = fs.readFileSync(pointer,'utf8'); if (!/^ipc-[a-f0-9]{8}-[a-f0-9]{3}$/.test(name)) throw Error(); const address = path.join(dir,name), s = info(address); if (!s) return passive(); if (!s.isSocket() || s.uid !== process.getuid()) throw Error(); const online = await new Promise(resolve => { const c = require('node:net').createConnection(address); const finish = ok => {c.destroy(); resolve(ok)}; c.setTimeout(800, () => finish(false)).once('error', () => finish(false)).once('connect', () => finish(true)); }); if (!online) return passive(); await import(require('node:url').pathToFileURL(file).href); } launch().catch(() => { console.error('SprintKit MCP 启动校验失败，请检查本机权限、Node 版本和配置中心。'); process.exitCode = 1 });",
+          "84027458deea10fedc416e283c36214fb8625a284ac07e6e290f3bd7e78e36a4"
+        ]
       }
     ]
   },
