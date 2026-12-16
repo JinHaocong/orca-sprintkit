@@ -1,0 +1,37 @@
+{
+  "umbrellaRoot": "./shop",
+  "projects": {
+    "web": {
+      "name": "商城界面",
+      "sourcePath": "web",
+      "kind": "frontend",
+      "enabled": true,
+      "workflow": "Matt",
+      "mattSetupPending": true,
+      "test": "npm test",
+      "skillsPath": "./.agents/skills"
+    },
+    "api": {
+      "name": "订单服务",
+      "sourcePath": "api",
+      "kind": "backend",
+      "enabled": true,
+      "workflow": "Standard",
+      "mattSetupPending": false,
+      "test": {
+        "command": "npm test"
+      },
+      "skillsPath": "../shared-skills"
+    },
+    "archive": {
+      "name": "暂停项目",
+      "sourcePath": "archive",
+      "kind": "shared",
+      "enabled": false,
+      "workflow": "auto",
+      "mattSetupPending": false,
+      "test": "",
+      "skillsPath": ""
+    }
+  }
+}

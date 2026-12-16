@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>阶段排序</title>
+    <style>
+      body {
+        font: 13px/1.6 var(--orca-font-sans, system-ui);
+        color: var(--orca-foreground);
+        background: var(--orca-background);
+        margin: 14px;
+      }
+      h1 {
+        font-size: 16px;
+      }
+      p,
+      small {
+        color: var(--orca-muted-foreground);
+        overflow-wrap: anywhere;
+      }
+      ol {
+        padding: 0;
+        list-style: none;
+      }
+      li {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 8px 0;
+        padding: 10px;
+        border-radius: 8px;
+        border: 1px solid var(--orca-border);
+        background: var(--orca-card);
+        cursor: grab;
+      }
+      li > div {
+        flex: 1;
+        overflow-wrap: anywhere;
+      }
+      li.over {
+        border-color: var(--orca-primary);
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        padding: 4px 8px;
+        background: var(--orca-secondary);
+        border: 0;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      #save {
+        background: var(--orca-primary);
+        color: var(--orca-primary-foreground);
+      }
+      small {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>阶段排序</h1>
+    <strong id="project"></strong>
+    <p>拖动阶段或使用上下箭头。仅调整项目的展示和调度顺序，原前置条件仍生效。</p>
+    <ol></ol>
+    <p id="notice" role="status"></p>
+    <button id="save" disabled>预览顺序</button> <button id="refresh">重新读取</button>
+    <script src="./sort.js"></script>
+  </body>
+</html>

@@ -1,0 +1,114 @@
+{
+  "manifestVersion": 2,
+  "id": "sprintkit",
+  "name": "SprintKit · 迭代协作",
+  "version": "2.0.0",
+  "license": "MIT",
+  "description": "从首次向导登记项目、版本和资料链接，在中间看板与右栏跟踪分工、阶段和验收。可按需交给迭代总管与独立需求总管。",
+  "icon": "plugin/assets/sprintkit-icon.png",
+  "cover": {
+    "path": "plugin/assets/sprintkit-cover.jpg",
+    "alt": "SprintKit for Orca 用三层叠板表示迭代总管、需求总管和阶段执行，顶层带有验收对勾"
+  },
+  "screenshots": [
+    {
+      "path": "plugin/assets/board-r12.png",
+      "alt": "示例商城 R12 的十项需求分为四列。选中商品搜索后，右侧显示资料、六个阶段及模型配置。",
+      "caption": "SprintKit 2.0.0 看板与右栏。使用正式版组件、模拟宿主和虚构的商城数据。"
+    },
+    {
+      "path": "plugin/assets/overview-guide-rc1.png",
+      "alt": "RC1 原生深色概览截图与使用说明。示例商城 R12 的三个需求已验收一个，订单导出等待接口契约，需求树可展开查看已结束的阶段",
+      "caption": "RC1 原生面板演示，使用匿名示例数据并附说明。2.0.0 的向导、看板和部分控件与图中不同。"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.310"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "plugin/src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "sprintkit",
+        "title": "SprintKit · 迭代协作",
+        "icon": "layers",
+        "entry": "plugin/src/inspector.ts",
+        "ui": "html",
+        "whenHidden": "keep"
+      },
+      {
+        "id": "management",
+        "title": "SprintKit · 管理与验收",
+        "icon": "check",
+        "entry": "plugin/src/panel.tsx",
+        "ui": "components"
+      },
+      {
+        "id": "sort",
+        "title": "SprintKit · 阶段排序",
+        "icon": "branch",
+        "entry": "plugin/src/sort.html",
+        "ui": "html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "progress",
+        "text": "SprintKit",
+        "icon": "layers",
+        "tooltip": "打开迭代看板",
+        "command": "openBoard"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "board",
+        "title": "SprintKit · 迭代看板",
+        "extensions": [
+          ".sprintkit-board"
+        ],
+        "entry": "plugin/src/board.ts",
+        "frame": "isolated"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "board",
+        "title": "SprintKit · 临时看板",
+        "extension": ".sprintkit-board"
+      }
+    ],
+    "commands": [
+      {
+        "id": "openBoard",
+        "title": "SprintKit · 打开看板"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "openBoard",
+        "key": "Mod+Alt+Shift+B"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ],
+  "repository": "https://github.com/JinHaocong/orca-sprintkit"
+}

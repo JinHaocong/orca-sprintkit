@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+.tmp/
+
+# 本机验证资料与历史演示原图不随源码和发行包分发。
+/.orca/
+/docs/RC[2-7]逐项验收.md
+/docs/设计与验收.md
+/docs/验收记录.md
+/plugin/assets/overview-rc1.png
+/plugin/assets/board-rc5.png

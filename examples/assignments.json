@@ -1,0 +1,37 @@
+{
+  "source": "manual",
+  "snapshot": false,
+  "pages": [
+    {
+      "page": 1,
+      "totalPages": 1,
+      "items": [
+        {
+          "externalId": "00001",
+          "requirementId": "R-01",
+          "requirementTitle": "搜索体验",
+          "title": "接口查询",
+          "scope": "backend",
+          "owner": "成员甲"
+        },
+        {
+          "externalId": "00002",
+          "requirementId": "R-01",
+          "requirementTitle": "搜索体验",
+          "title": "分页界面",
+          "scope": "frontend",
+          "owner": "成员甲"
+        },
+        {
+          "externalId": "00003",
+          "requirementId": "R-02",
+          "requirementTitle": "订单导出",
+          "separate": true,
+          "title": "独立导出",
+          "scope": "backend",
+          "owner": "成员乙"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "source": "board",
+  "owner": "示例甲",
+  "snapshot": true,
+  "pages": [
+    {
+      "page": 1,
+      "totalPages": 2,
+      "items": [
+        {
+          "externalId": "000001",
+          "title": "搜索分页",
+          "scope": "frontend",
+          "owner": "示例甲"
+        }
+      ]
+    },
+    {
+      "page": 2,
+      "totalPages": 2,
+      "items": [
+        {
+          "externalId": "9007199254740993001",
+          "title": "订单导出",
+          "scope": "fullstack",
+          "owner": "示例甲"
+        }
+      ]
+    }
+  ]
+}

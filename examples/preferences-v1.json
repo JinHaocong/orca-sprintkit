@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "preferences": {
+    "name.bot": "版本管家",
+    "name.manager": "{version} 版本协调",
+    "hour": 17,
+    "daily": false,
+    "weekly": false
+  }
+}

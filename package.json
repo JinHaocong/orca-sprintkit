@@ -1,0 +1,23 @@
+{
+  "name": "orca-sprintkit",
+  "version": "2.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "types": "tsc -p plugin",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "build": "node scripts/build.mjs",
+    "verify": "node scripts/verify.mjs",
+    "shots": "node scripts/shots.mjs",
+    "catalog": "node scripts/catalog.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
