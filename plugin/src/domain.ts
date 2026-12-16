@@ -1,5 +1,6 @@
 export type Scope = 'frontend' | 'backend' | 'fullstack' | 'light' | 'bug'
 export type Result = 'Mock' | '真实联调' | '失败' | '部分通过' | '阻塞' | '未测' | '不适用' | '已验收'
+export type AcceptanceCoverage = 'frontend' | 'backend' | 'fullstack'
 export type RecordMap = Record<string, string>
 export type Args = Record<string, unknown>
 export interface ReferenceLink {
@@ -21,6 +22,7 @@ export interface Evidence {
   owner: string
   result: Result
   review: boolean
+  coverage?: AcceptanceCoverage
 }
 export interface Ticket {
   /** 对应当前已明确确认的版本或链接修订。 */

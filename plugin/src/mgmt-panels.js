@@ -1900,12 +1900,22 @@ export function createPanels(host) {
                             h(Collapsible, { title: "\u9A8C\u6536\u4F9D\u8D56\u7248\u672C", description: fieldsText(evidenceVersions(i, t)) || '无已登记依赖' }, field('inputs', '指定依赖版本 JSON', JSON.stringify(evidenceVersions(i, t)))),
                             field('eventId', '事件编号（新一轮可选填）'),
                             select('conclusion', '产品结论', Object.fromEntries(conclusions.map((x) => [x, x])), '未测'),
+                            t.scope === 'fullstack' &&
+                                select('coverage', '本次实测范围', {
+                                    unspecified: '待核对，仅留证',
+                                    frontend: '前端',
+                                    backend: '后端',
+                                    fullstack: '前后端均有证据',
+                                }, 'unspecified'),
                             button('保存验收证据', () => request('accept', {
                                 ...target,
                                 ...(value('eventId') ? { eventId: value('eventId') } : {}),
                                 ...Object.fromEntries(Object.keys(evidence).map((k) => [k, value('ev.' + k, k === 'owner' ? t.owner : '')])),
                                 versions: JSON.parse(value('inputs', JSON.stringify(evidenceVersions(i, t)))),
                                 result: value('conclusion', '未测'),
+                                ...(t.scope === 'fullstack' && value('coverage', 'unspecified') !== 'unspecified'
+                                    ? { coverage: value('coverage') }
+                                    : {}),
                             }), true))),
                     h(Collapsible, { title: "\u963B\u585E\u4E0E\u4EA4\u4ED8\u8BB0\u5F55" },
                         h(Stack, null,

@@ -5,12 +5,14 @@ import { realpath } from 'node:fs/promises'
 import type { Args, Catalog, Receipt, Start, Ticket } from './domain.ts'
 import {
   context,
+  calibrationStates,
   pipeline,
   find,
   targetSettings,
   type Assignment,
   type Snapshot,
   type Iteration,
+  type StageCalibration,
 } from './state.ts'
 import { ensure, formatName, shortTitle, str, type Stage } from './settings.ts'
 import { refreshProject } from './projects.ts'
@@ -202,6 +204,8 @@ async function checkedStage(s: Snapshot, args: Args, manual: boolean) {
   }
   const follow = args.follow === true
   ensure(!last || !active(last), '任务仍在执行或待核对，禁止重复派工')
+  if (!manual && configured.calibration && configured.completed)
+    throw Error('该阶段已有核实完成的历史凭证。需重新执行时，请先校准阶段状态')
   ensure(manual || !last || follow || last.receipt.state === 'failed', '阶段已完成，请选择接续')
   ensure(!follow || last?.receipt.dispatch, '缺少原派发记录')
   if (args.route !== undefined || args.criterion !== undefined) {
@@ -333,6 +337,59 @@ export async function manualStage(s: Snapshot, args: Args) {
   if (stage.write) reopenAfterWork(t, stage.label)
   return { stage, target, record }
 }
+
+/** 校准只更新历史进度，已有的执行身份与回执从原入口处理。 */
+export function calibrateStage(s: Snapshot, args: Args, editor: string) {
+  ensure(args.once === undefined && args.level === undefined, '校准适用于已保存的需求和阶段')
+  const { p, i, t } = context(s, args)
+  ensure(p?.enabled && i && t, '请选择启用项目下的需求')
+  const rows = pipeline(s, { ticket: t.id, stage: args.stage })
+  const entry = rows.find((row) => row.stage.id === args.stage)
+  ensure(entry, '阶段已停用或不属于当前范围')
+  const m = s.management[t.id]
+  const { stage } = entry
+  ensure(
+    !entry.last && !entry.pending && !m.manual?.some((row) => row.stage === stage.id),
+    '已有该阶段的派工或手工执行凭证，请从原入口核对',
+  )
+  const downstream = new Set([stage.id])
+  const depends = (row: (typeof rows)[number]): boolean => {
+    if (downstream.has(row.stage.id)) return true
+    if (!row.stage.deps.some((id) => depends(rows.find((item) => item.stage.id === id)!))) return false
+    downstream.add(row.stage.id)
+    return true
+  }
+  ensure(
+    !rows.some((row) => (row.pending || (row.last && active(row.last))) && depends(row)),
+    '下游阶段正在执行或待核对，请先收取原回执',
+  )
+  const state = calibrationStates.find((value) => value === args.state)
+  ensure(state, '未知历史阶段状态')
+  const source = str(args.source, '历史进度来源')
+  const evidence = str(args.evidence, '阶段依据')
+  const author = str(editor, '修改人')
+  ensure(source.length <= 240 && evidence.length <= 4000 && author.length <= 512, '阶段来源或依据过长')
+  const previous = entry.calibration
+  if (previous?.state === state && previous.source === source && previous.evidence === evidence)
+    return { stage, record: previous, unchanged: true, automationRevoked: false }
+  const record: StageCalibration = {
+    id: randomUUID(),
+    stage: stage.id,
+    label: stage.label,
+    state,
+    source,
+    evidence,
+    editor: author,
+    at: new Date().toISOString(),
+    revision: s.revision,
+    basis: entry.calibrationBasis,
+  }
+  const automationRevoked = !!m.automation
+  if (automationRevoked) m.automation = ''
+  ;(m.calibrations ??= []).push(record)
+  return { stage, record, unchanged: false, automationRevoked }
+}
+
 /** 向原 Dispatch 发送后续说明没有模型参数。沿用上次的派工选择，未显式选择时不推断宿主实际模型。 */
 export function followChoice(last: Assignment) {
   const { agent, model, effort } = last.selection ?? last.stage

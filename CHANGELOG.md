@@ -1,5 +1,13 @@
 # 版本变更
 
+## 2.4.0
+
+[正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.4.0) · [使用教程](README.md#第一次使用) · [安装与升级](docs/安装与升级.md)
+
+- 新增英文斜杠指令。管家负责接入项目、开版和旧版接入，迭代总管按用户点名分批打开需求会话。
+- 旧版分工按来源任务 ID 增量合并。看板、右栏与对话可校准历史阶段，全栈验收按实际覆盖范围汇总。
+- 多版本看板按稳定 ID 保持各自的选择和表单。提测清单记录范围、构建、环境、证据和外部回执。
+
 ## 2.3.0 · 2026-12-16
 
 [正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.3.0) · [安装与升级](docs/安装与升级.md) · [插件使用指南](marketplace/README.md)

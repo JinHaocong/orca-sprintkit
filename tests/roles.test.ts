@@ -347,9 +347,37 @@ console.log(JSON.stringify({ok:true,result}))
         { op: 'report', args: { project, iteration, kind: 'iteration' } },
         { panel: { surface: 'editor' } },
       ),
+    boardCommand: (command: Command, contributionId = 'workbench') =>
+      handlers.boardCommand(command, { panel: { surface: 'editor', contributionId } }),
     messages: () => records.filter((x) => x.message),
   }
 }
+
+test('工作台看板可切换到同项目的另一迭代，按修订确认，保留需求和执行记录', async (t) => {
+  const x = await sandbox(t)
+  await x.apply('initialize', { ...x.base, mode: 'record', tasks })
+  await x.apply('initialize', { project: x.base.project, version: 'R13', mode: 'record' })
+  const before = x.state()
+  const old = before.iterations.find((i) => i.version === version)!
+  const command = {
+    op: 'select',
+    args: { project: old.project, iteration: old.id },
+    revision: before.revision,
+  }
+  await assert.rejects(x.boardCommand(command, 'other'), /核对操作和目标/)
+  const invalid = await x.boardCommand({ ...command, args: { ...command.args, project: 'other' } })
+  assert.match(invalid.error ?? '', /不匹配/)
+  const legacy = await x.boardCommand(command, 'center')
+  assert.ok(legacy.confirm, legacy.error)
+  const preview = await x.boardCommand(command)
+  assert.ok(preview.confirm, preview.error)
+  assert.deepEqual(x.state(), before)
+  assert.equal((await x.boardCommand({ ...command, confirm: preview.confirm })).error, undefined)
+  const after = x.state()
+  assert.equal(after.current, old.id)
+  assert.deepEqual(after.ledger, before.ledger)
+  assert.deepEqual(after.assignments, before.assignments)
+})
 
 test('迭代总管通过 MCP 核对六条需求、八项分工、资料和绑定', async (t) => {
   const x = await sandbox(t)
@@ -388,9 +416,19 @@ test('迭代总管通过 MCP 核对六条需求、八项分工、资料和绑定
     expected: '打开商品预览',
     actual: '模拟响应打开预览',
     evidence: '专项测试记录',
+    coverage: 'frontend',
     versions: Object.fromEntries(
       Object.entries(row.inputs).filter(([key]) => key !== 'galaxia' && key !== 'yuque'),
     ),
+  })
+  await x.apply('calibrateStage', {
+    project: x.base.project,
+    iteration: x.base.iteration,
+    ticket,
+    stage: 'frontend',
+    state: '进行中',
+    source: '版本旧记录',
+    evidence: '模拟通过，真实接口待联调',
   })
   await x.apply('initialize', {
     project: x.base.project,
@@ -440,7 +478,11 @@ test('迭代总管通过 MCP 核对六条需求、八项分工、资料和绑定
   assert.equal((await read('summary', { ticket })).data.managerBound, true)
   assert.equal((await read('summary', { ticket })).data.actions, undefined)
   assert.equal((await read('criteria', { ticket })).data[0].result, 'Mock')
-  assert.ok((await read('stages', { ticket })).data.some((s: Args) => s.stage === 'frontend'))
+  assert.equal((await read('criteria', { ticket })).data[0].coverage, 'frontend')
+  const historical = (await read('stages', { ticket })).data.find((s: Args) => s.stage === 'frontend')
+  assert.equal(historical.state, '历史进行中')
+  assert.equal(historical.completed, false)
+  assert.equal(historical.evidence, '模拟通过，真实接口待联调')
   const versionLinks = (await read('materials')).data
   const ticketLinks = []
   for (const { ticket } of rows) ticketLinks.push(...(await read('materials', { ticket })).data)

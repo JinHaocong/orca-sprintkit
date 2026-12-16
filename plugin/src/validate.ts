@@ -11,6 +11,9 @@ const inputs: Record<string, string> = {
   authorizeRoles: 'enabled end reopen',
   initialize:
     'version mode workspace dedicated links tasks file createManagers createRequirements bindings replay delegate steward',
+  conversation: 'command orcaProject version workspace session links tasks tickets bindings stage state source evidence',
+  calibrateStage: 'stage state source evidence',
+  releaseChecklist: 'tickets branch build environment evidence outstanding receipt',
   versions: '',
   material: 'id',
   references: 'items handoff eventId',
@@ -57,7 +60,7 @@ const inputs: Record<string, string> = {
   scope: 'scope eventId handoff',
   link: 'key value eventId handoff',
   block: 'reason resolved eventId',
-  accept: 'id owner expected actual evidence versions result baseline environment eventId',
+  accept: 'id owner expected actual evidence versions result baseline environment eventId coverage',
   release: 'key value eventId',
   open: 'job',
   manualStage: 'stage evidence',

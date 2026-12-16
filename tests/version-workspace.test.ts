@@ -401,6 +401,7 @@ test('RC3 已有聚合项目和旧版本，真实分工归组，按 ID 六阶段
     actual: '通过',
     baseline: '2',
     result: '已验收',
+    coverage: 'fullstack',
   })
   assert.deepEqual(
     x.calls('orchestration send').map((c) => flag(c, '--to')),

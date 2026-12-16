@@ -1,6 +1,7 @@
 import { short } from './words.ts'
 import type { Args, Scope, Ticket } from './domain.ts'
-import { deliver } from './delivery.ts'
+import { deliver, missing, namespace } from './delivery.ts'
+import { groupingReview } from './handoff.ts'
 import { hash } from './store.ts'
 import { loadSource } from './sources.ts'
 import { management, type Snapshot, type Iteration } from './state.ts'
@@ -15,6 +16,7 @@ interface Group {
   members: string[]
   work: NonNullable<Ticket['work']>
   links: Args[]
+  titled?: boolean
   alias?: string
 }
 function scopeOf(value: unknown) {
@@ -78,7 +80,7 @@ export function groupTasks(payload: Args, iteration: Iteration) {
       const current = groups.get(key)
       if (owner && current) ensure(current.owner === assignee, '按负责人筛选时，请对同组成员分批处理')
       ensure(
-        !current || !item.requirementTitle || item.requirementTitle === current.title,
+        !current?.titled || item.requirementTitle === undefined || item.requirementTitle === current.title,
         '同一分组的需求名不一致',
       )
       const record: Group = current ?? {
@@ -89,6 +91,10 @@ export function groupTasks(payload: Args, iteration: Iteration) {
         members: [],
         work: [],
         links: [],
+      }
+      if (item.requirementTitle !== undefined) {
+        record.titled = true
+        record.title = str(item.requirementTitle, '需求名')
       }
       record.scope = merge(record.scope, scope)
       if (item.alias !== undefined) {
@@ -115,6 +121,47 @@ export function groupTasks(payload: Args, iteration: Iteration) {
   return { source, owner, groups, filtered, duplicates, pages: pages.length }
 }
 
+function members(t: Ticket) {
+  return [...new Set([...(t.members ?? []), ...(t.work ?? []).map((row) => row.externalId)])]
+}
+
+function belongs(t: Ticket, owner: string) {
+  return t.owner === owner || t.work?.some((row) => row.owner === owner)
+}
+
+function combine(group: Group, previous: Ticket, snapshot: boolean, owner: string) {
+  const old = new Map((previous.work ?? []).map((row) => [row.externalId, row]))
+  const retained = (previous.work ?? []).filter((row) => !snapshot || (owner && row.owner !== owner))
+  const byId = new Map(retained.map((row) => [row.externalId, row]))
+  for (const row of group.work)
+    byId.set(row.externalId, { ...(!snapshot && old.get(row.externalId)), ...row })
+  const work = [...byId.values()]
+  // 旧记录有时只保留成员编号。完整快照才能核对范围是否确实缩小。
+  const unknown = !snapshot || owner ? (previous.members ?? []).filter((id) => !old.has(id)) : []
+  const memberIds = [...new Set([...work.map((row) => row.externalId), ...unknown])]
+  const keepPrevious = unknown.some((id) => !byId.has(id))
+  const observed = work.reduce((value, row) => merge(value, row.scope), keepPrevious ? previous.scope : group.scope)
+  const scope = (!snapshot || owner) &&
+    previous.scope === 'fullstack' && ['frontend', 'backend'].includes(observed)
+    ? 'fullstack'
+    : observed
+  const owners = new Set(work.map((row) => row.owner))
+  if (keepPrevious) for (const assignee of previous.owner.split('、')) owners.add(assignee)
+  return {
+    ...group,
+    title: group.titled || group.members.includes(group.externalId) ? group.title : previous.title,
+    members: memberIds,
+    work,
+    scope,
+    owner: [...owners].sort().join('、'),
+  }
+}
+
+function review(t: Ticket, label: string) {
+  if (!t.blocks[label]) t.changes.push(label)
+  t.blocks[label] = 1
+}
+
 export async function intake(s: Snapshot, i: Iteration, a: Args) {
   ensure(!(a.tasks && a.file), '选择一种任务输入')
   const inherited = s.ledger.tickets.filter((t) => t.iteration === i.id)
@@ -125,27 +172,73 @@ export async function intake(s: Snapshot, i: Iteration, a: Args) {
   const file = a.file ? await loadSource(a.file) : undefined
   const data = file?.payload ?? a.tasks
   plain(data)
+  ensure(data.snapshot === undefined || typeof data.snapshot === 'boolean', '快照标记须为布尔值')
   const result = groupTasks(data, i)
+  const complete = data.snapshot === true && result.filtered === 0
+  const source = namespace(result.source)
+  const prior = inherited.filter((t) => namespace(t.source) === source)
+  const byGroup = new Map(prior.map((t) => [t.externalId, t]))
+  const byTask = new Map<string, Ticket[]>()
+  for (const t of prior) {
+    const ids = members(t)
+    for (const id of ids.length ? ids : [t.externalId]) {
+      const seen = byTask.get(id) ?? []
+      seen.push(t)
+      byTask.set(id, seen)
+    }
+  }
+  const groups = new Map<string, Group>()
+  const conflicts = new Set<Ticket>()
+  let omitted = 0
+  for (const group of result.groups.values()) {
+    const previous = byGroup.get(group.externalId)
+    const existing = new Set(group.members.flatMap((id) => byTask.get(id) ?? []))
+    if (
+      result.owner &&
+      result.owner !== group.owner &&
+      ![...existing, ...(previous ? [previous] : [])].some((t) => belongs(t, result.owner))
+    ) {
+      omitted += group.members.length
+      continue
+    }
+    if ([...existing].some((t) => t !== previous)) {
+      // 原任务已属于另一需求，保留现有分组，等待按编号核对。
+      for (const t of existing) conflicts.add(t)
+      if (previous) conflicts.add(previous)
+      continue
+    }
+    groups.set(group.externalId, previous ? combine(group, previous, complete, result.owner) : group)
+  }
+  for (const t of conflicts) groups.delete(t.externalId)
   const report = deliver(s.ledger, i.id, 'import', {
     source: result.source,
-    owner: result.owner || undefined,
-    snapshot: data.snapshot ?? false,
+    snapshot: false,
     version: i.version,
-    pages: [{ page: 1, totalPages: 1, items: [...result.groups.values()] }],
-  }) as { ids: string[]; changed?: string[]; missing: string[]; filtered: number }
+    pages: [{ page: 1, totalPages: 1, items: [...groups.values()] }],
+  }) as { ids: string[] }
+  const imported = new Set(report.ids)
+  const missingIds: string[] = []
+  if (complete) {
+    for (const t of prior) {
+      if (conflicts.has(t) || imported.has(t.id) || (result.owner && !belongs(t, result.owner))) continue
+      review(t, missing)
+      missingIds.push(t.id)
+    }
+  }
+  for (const t of conflicts) review(t, groupingReview)
   const rows: Ticket[] = []
   for (const t of s.ledger.tickets.filter((t) => t.iteration === i.id)) {
     const m = management(s, t)
     syncInputs(s, i, t)
-    if (!report.ids.includes(t.id)) continue
-    const group = result.groups.get(t.externalId)!
+    if (!imported.has(t.id)) continue
+    const group = groups.get(t.externalId)!
     if (t.members && hash(t.members.slice().sort()) !== hash(group.members.slice().sort()))
       t.changes.push('分工范围变化，核对任务清单')
     t.members = group.members
     t.work = group.work
     if (group.links.length) changeLinks(s, i, t, group.links)
     syncInputs(s, i, t)
-    if (result.owner && t.owner !== result.owner) continue
+    if (result.owner && !belongs(t, result.owner)) continue
     if (!m.manager && !Object.keys(m.targets).length) {
       const children = s.projects.filter((p) => p.parent === i.project && p.enabled)
       for (const side of ['frontend', 'backend']) {
@@ -168,7 +261,7 @@ export async function intake(s: Snapshot, i: Iteration, a: Args) {
         ' 个需求，重复 ' +
         result.duplicates +
         ' 条，过滤 ' +
-        (result.filtered + report.filtered) +
+        (result.filtered + omitted) +
         ' 条。',
       ...rows.map(
         (t) =>
@@ -181,7 +274,8 @@ export async function intake(s: Snapshot, i: Iteration, a: Args) {
           (t.members?.length || 1) +
           ' 条分工',
       ),
-      report.missing.length ? '来源缺失待核对 ' + report.missing.join('、') : '',
+      missingIds.length ? '来源缺失待核对 ' + missingIds.join('、') : '',
+      conflicts.size ? groupingReview + ' ' + [...conflicts].map((t) => t.id).join('、') : '',
     ]
       .filter(Boolean)
       .join('\n'),

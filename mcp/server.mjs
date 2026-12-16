@@ -1,4 +1,4 @@
-import { invoke, current, connect } from '../sprintkit/scripts/role.mjs'
+import { invoke, current, connect, conversationCaller } from '../sprintkit/scripts/role.mjs'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
@@ -8,6 +8,7 @@ const operations = [
   'act',
   'progress',
   'steward',
+  'conversation',
   'onboarding',
   'agents',
   'roster',
@@ -71,7 +72,7 @@ const operations = [
 const tool = {
   name: 'sprintkit',
   description:
-    'SprintKit 迭代协作。绑定会话先用 context 读取自己的摘要，细项按 revision 和 section 读取 assignments、work、materials、boundary、criteria 或 stages。迭代总管用 assignments 查询本版需求及总管绑定。按当前 revision 传 args.ticket 可只读查看某条需求的 summary、work、criteria、stages 或专属 materials。省略 ticket 的 materials 是版本资料。查看单条链接时传相同范围的 index。只有获授权的本人以 act 和 ref 接续交接或阶段，管家用 steward，需求总管用 progress。用户管理入口的 read 仅返回目录，inspectScope 传 iteration 或 ticket 核对资料和任务。onboarding 查询项目引导进度，agents 与 roster 只读检测。setup 的 action 为 entry、finish、skip 或 cancelOffer。绑定须核对本机用途、完整 ID 与 proof。仅明确新建才用 offer，原生卡片待本人批准。versions 查询文件夹版本。initialize 使用 record 仅登记、shared 原目录开版本、existing 按 ID 复用，独立目录用 folder 和 dedicated:true。references 仅维护资料。用户授权新阶段后用 dispatch 和 viaManager:true 交原需求总管本人提交，回复后用 collect 传同一 ticket 和 stage 核对，不重复派工。写操作先展示 preview，获得授权后以原参数和 confirm 再调用。',
+    'SprintKit 迭代协作。英文斜杠指令用 conversation。args.command 为 setup-project、new-iteration、import-iteration、open-requirements 或 set-stage。身份由原 Orca 会话提供。按返回的 missing 只问缺项，展示 preview 后才以原参数、revision、confirm 提交。绑定会话用 context 读摘要，按 revision、section 与可选 ticket 读 assignments、work、materials、boundary、criteria 或 stages。单条资料用 index。已授权交接使用 act 或 steward，需求进度按 progress 回读。管理端 read 只返回目录，inspectScope 核对版本或需求。initialize 支持 record、shared、existing 或 folder。references 维护资料。阶段派工需单独授权，viaManager:true 交原需求总管本人提交，collect 核对同一阶段。写操作均须经预览与确认。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -86,7 +87,7 @@ const tool = {
 }
 
 export async function call(command, dir) {
-  const actor = current()
+  const actor = command.op === 'conversation' ? await conversationCaller(command.args) : current()
   return connect(actor && command.op !== 'role' ? { ...command, caller: actor } : command, dir, 'endpoint')
 }
 export async function rpc(message, send = call) {
@@ -103,7 +104,7 @@ export async function rpc(message, send = call) {
           ? params.protocolVersion
           : '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'sprintkit', version: '2.3.0' },
+        serverInfo: { name: 'sprintkit', version: '2.4.0' },
       },
     }
   if (method === 'ping') return { ...reply, result: {} }

@@ -16,6 +16,8 @@ description: "在 Orca 里处理 SprintKit 初始化、带短号的交接或阶�
 
 ## 用户管理入口
 
+- 英文斜杠指令由独立的命令 Skill 提供。[对话协议](commands/sprintkit-command-support/conversation.md)说明 MCP、仅询问缺项、预览确认及原会话身份的用法。
+
 - 从 [首次使用与恢复](references/onboarding.md) 查询引导进度。按 [初始化](references/initialize.md) 登记项目、版本、分工和资料。已授权管家用 steward 方式，无管家可由插件处理版本入口，迭代总管接手分工。
 - [管理操作](references/control.md) 涵盖模板、迁移、配置和模型。[来源与证据](references/delivery.md) 说明对账、变更、失败、复验和交付结论。
 - 管理客户端先用 read 查目录，再用 inspectScope 取指定版本或需求。写操作带当前 revision，展示业务预览，核对用户授权、费用和范围后用相同参数、原修订及 confirm 执行。

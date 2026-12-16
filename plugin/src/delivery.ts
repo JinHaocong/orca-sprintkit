@@ -1,4 +1,4 @@
-import type { Args, Evidence, Ledger, RecordMap, Result, Scope, Ticket } from './domain.ts'
+import type { AcceptanceCoverage, Args, Evidence, Ledger, RecordMap, Result, Scope, Ticket } from './domain.ts'
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
@@ -50,7 +50,7 @@ function scope(value: unknown): Scope {
 }
 
 // 个人视图和项目看板共享编号空间。独立连接器使用各自的来源名。
-function namespace(source: string): string {
+export function namespace(source: string): string {
   if (['个人', '看板', 'personal', 'board'].includes(source)) return 'board'
   if (source === '手工') return 'manual'
   if (source === '文档') return 'document'
@@ -106,7 +106,7 @@ function readPages(pages: unknown, iteration: string, version: string) {
   return { items, pagesRead: pages.length, duplicates, filtered }
 }
 
-const missing = '来源未再出现，待核对'
+export const missing = '来源未再出现，待核对'
 const proposed = '范围待确认 '
 
 function reconcile(t: Ticket, row: Item, source: string, report: ReturnType<typeof importReport>) {
@@ -256,8 +256,9 @@ function importTickets(ledger: Ledger, iteration: string, args: Args) {
 
 const results: Result[] = ['Mock', '真实联调', '失败', '部分通过', '阻塞', '未测', '不适用', '已验收']
 const criterionBlock = '验收项 '
+const coverages: readonly AcceptanceCoverage[] = ['frontend', 'backend', 'fullstack']
 
-function readEvidence(args: Args): Evidence {
+function readEvidence(args: Args, ticket: Ticket): Evidence {
   object(args.versions)
   const versions: RecordMap = {}
   for (const key of Object.keys(args.versions).sort()) {
@@ -265,6 +266,12 @@ function readEvidence(args: Args): Evidence {
   }
   const result = args.result as Result
   const environment = text(args.environment, '验收环境')
+  const coverage = args.coverage as AcceptanceCoverage | undefined
+  if (coverage !== undefined) {
+    check(coverages.includes(coverage), '未知验收覆盖范围')
+    if (ticket.scope === 'frontend' || ticket.scope === 'backend')
+      check(coverage === ticket.scope, '验收覆盖范围与需求分端不一致')
+  }
   check(results.includes(result) && !Object.hasOwn(args, 'review'), '验收结果无效或包含内部复核标记')
   if (result === '已验收' || result === '真实联调') {
     check(!/mock|模拟|simulated/i.test(environment), '模拟验证不能记为真实联调或已验收')
@@ -280,6 +287,7 @@ function readEvidence(args: Args): Evidence {
     owner: id(args.owner, '责任人'),
     result,
     review: false,
+    ...(coverage === undefined ? {} : { coverage }),
   }
 }
 
@@ -419,7 +427,7 @@ function update(t: Ticket, op: string, args: Args, sourceKeys?: ReadonlySet<stri
     case 'link':
       return { affected: linkInput(t, id(args.key, '资料名'), text(args.value, '资料版本')) }
     case 'accept':
-      return accept(t, readEvidence(args), args.eventId !== undefined, sourceKeys)
+      return accept(t, readEvidence(args, t), args.eventId !== undefined, sourceKeys)
     case 'scope':
       changeScope(t, scope(args.scope))
       return { scope: t.scope }
@@ -478,6 +486,19 @@ export function deliver(
   return result
 }
 
+function passed(ticket: Ticket, item: Evidence) {
+  return item.result === '已验收' && !item.review && !conflictsWithBaseline(ticket, item)
+}
+
+/** 全栈历史记录保留可查，覆盖范围由明确的验收结论提供。 */
+export function uncoveredAcceptance(ticket: Ticket): ('frontend' | 'backend')[] {
+  if (ticket.scope !== 'fullstack') return []
+  const valid = ticket.criteria.filter((item) => passed(ticket, item))
+  return (['frontend', 'backend'] as const).filter(
+    (side) => !valid.some((item) => item.coverage === side || item.coverage === 'fullstack'),
+  )
+}
+
 export function progress(ticket: Ticket): string {
   if (
     Object.values(ticket.blocks).some((count) => count > 0) ||
@@ -485,12 +506,11 @@ export function progress(ticket: Ticket): string {
   )
     return '阻塞'
   if (
-    ticket.criteria.some((item) => item.result === '已验收') &&
+    ticket.criteria.some((item) => passed(ticket, item)) &&
     !ticket.pendingMaterials?.length &&
+    !uncoveredAcceptance(ticket).length &&
     ticket.criteria.every(
-      (item) =>
-        !item.review &&
-        (item.result === '不适用' || (item.result === '已验收' && !conflictsWithBaseline(ticket, item))),
+      (item) => (!item.review && item.result === '不适用') || passed(ticket, item),
     )
   )
     return '已验收'
@@ -525,6 +545,9 @@ export function summary(ledger: Ledger, iteration: string): RecordMap {
       else if (reason === missing || reason.startsWith(proposed)) lines.decisions.push(name + ' ' + reason)
     }
     if (!t.criteria.length) lines.unverified.push(name + ' 尚无验收证据')
+    else if (t.scope === 'fullstack')
+      for (const side of uncoveredAcceptance(t))
+        lines.unverified.push(name + ' ' + (side === 'frontend' ? '前端' : '后端') + '正式验收覆盖待确认')
     for (const item of t.criteria) {
       const status = `${name} ${item.id} · ${item.result}${item.review ? '（待复核）' : ''}`
       lines.evidence.push(

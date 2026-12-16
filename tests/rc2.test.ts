@@ -10,6 +10,7 @@ import type { Args } from '../plugin/src/domain.ts'
 import { iterationFacts, status } from '../plugin/src/activity.ts'
 import { context } from '../plugin/src/state.ts'
 import { handoffLinks } from '../plugin/src/links.ts'
+import { planManagerBatch } from '../plugin/src/initialize.ts'
 
 const original =
   'https://example.invalid/tasks?owner=000234&n=99999999999999999999999&filter=%2F%2Ba&x=1&x=2#section-004'
@@ -66,6 +67,7 @@ async function fixture(t: TestContext) {
   const controls = {
     publish: true,
     badLaunch: 0,
+    badRename: '',
     issued: 0,
     mcp: { registered: true, enabled: false, ready: false },
   }
@@ -122,6 +124,7 @@ async function fixture(t: TestContext) {
       }
     }
     if (name === 'chat rename') {
+      if (controls.badRename === flag('--session')) throw Error('改名未确认')
       sessions.find((x) => x.sessionId === flag('--session'))!.title = flag('--name')
       return { renamed: true }
     }
@@ -165,6 +168,14 @@ async function fixture(t: TestContext) {
     calls,
     id: initial.selected,
     read: () => core.repo.load(),
+    batch: async (args: Args) => {
+      const state = await core.repo.load()
+      return planManagerBatch(state, state.iterations[0], args, {
+        repo: core.repo,
+        native,
+        inventory: host.inventory,
+      })
+    },
     request: (cmd: Parameters<Core['request']>[0]) => core.request(cmd),
     tick: () => core.schedule(new Date(2026, 11, 18, 19)),
     restart: () => {
@@ -301,6 +312,7 @@ test('RC2 完整故事：独立版本目录、总管交接、分组、按需派�
     actual: '已复验',
     versions: { ...evidence.versions, code: 'B2' },
     result: '已验收',
+    coverage: 'fullstack',
   })
   assert.deepEqual(
     x.calls.filter((c) => c[0] === 'orchestration' && c[1] === 'send').map((c) => c[c.indexOf('--to') + 1]),
@@ -627,4 +639,179 @@ test('RC2 同组不同责任方的分工进入会话，子仓角色模型和变�
   ).state
   assert.equal(second.assignments.length, 3)
   assert.equal(x.controls.issued, 3)
+})
+
+test('旧版增量接入按来源任务 ID 合并，保留另一端、资料和证据', async (t) => {
+  const x = await fixture(t)
+  const initial = tasks.pages[0].items
+  const frontend = {
+    ...initial[0],
+    externalId: '00099999999999999999999',
+    description: '已有分工说明',
+  }
+  const intake = (source: string, items: unknown[], snapshot = false, owner?: string) =>
+    x.apply('initialize', {
+      version: '接入',
+      tasks: { source, snapshot, owner, pages: [{ page: 1, totalPages: 1, items }] },
+    })
+  await intake('personal', [frontend, { ...initial[1], owner: '成员乙' }, initial[2]])
+  const ticket = (await x.read()).ledger.tickets[0]
+  await x.apply('accept', {
+    ticket: ticket.id,
+    id: '现有 Mock',
+    expected: '可打开',
+    actual: '可打开',
+    owner: '成员甲',
+    evidence: '原 Mock 记录',
+    baseline: '旧前端分支',
+    environment: 'Mock',
+    result: 'Mock',
+    versions: {},
+  })
+  await intake('board', [{ ...frontend, description: undefined, links: undefined, title: '搜索 UI 补充' }])
+  const after = (await x.read()).ledger.tickets[0]
+  assert.equal(after.id, ticket.id)
+  assert.equal(after.scope, 'fullstack')
+  assert.equal(after.title, '搜索')
+  assert.equal(after.owner, '成员乙、成员甲')
+  assert.deepEqual(after.members, [frontend.externalId, initial[1].externalId])
+  assert.equal(after.work?.[0].description, frontend.description)
+  assert.equal(after.work?.[1].scope, 'backend')
+  assert.equal(after.links?.length, 1)
+  assert.equal(after.criteria[0].evidence, '原 Mock 记录')
+  assert.ok(!Object.keys(after.blocks).some((key) => key.startsWith('范围待确认')))
+  await intake('personal', [frontend], true, '成员甲')
+  assert.equal((await x.read()).ledger.tickets[0].work?.length, 2)
+  const moved = await intake('board', [
+    { ...frontend, requirementId: '另一分组', requirementTitle: '重分组待核对' },
+  ])
+  assert.equal(moved.state.ledger.tickets.length, 2)
+  assert.equal(moved.state.ledger.tickets[0].work?.length, 2)
+  assert.ok(moved.state.ledger.tickets[0].blocks['来源分组待核对'])
+  assert.equal(moved.state.ledger.tickets[0].criteria[0].id, '现有 Mock')
+  assert.equal(x.calls.some((call) => call[0] === 'orchestration'), false)
+})
+
+test('完整快照才能核对范围减少和缺失', async (t) => {
+  const x = await fixture(t)
+  const source = structuredClone(tasks)
+  source.source = 'board'
+  await x.apply('initialize', { project: x.id, version: '原版本', tasks: source, mode: 'folder' })
+  const frontend = source.pages[0].items[0]
+  const increment = { ...source, pages: [{ page: 1, totalPages: 1, items: [frontend] }] }
+  const { state: partial } = await x.apply('initialize', {
+    project: x.id,
+    version: '原版本',
+    tasks: { ...increment, snapshot: false },
+  })
+  assert.equal(partial.ledger.tickets[0].work?.length, 2)
+  assert.ok(!partial.ledger.tickets[1].blocks['来源未再出现，待核对'])
+  const { state: full } = await x.apply('initialize', {
+    project: x.id,
+    version: '原版本',
+    tasks: { ...increment, snapshot: true },
+  })
+  assert.equal(full.ledger.tickets[0].work?.length, 1)
+  assert.equal(full.ledger.tickets[0].scope, 'fullstack')
+  assert.ok(full.ledger.tickets[0].blocks['范围待确认 frontend'])
+  assert.ok(full.ledger.tickets[1].blocks['来源未再出现，待核对'])
+})
+
+test('20 张卡按点名只开两个需求总管，重复确认无需重开和派工', async (t) => {
+  const x = await fixture(t)
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    externalId: 'TASK-' + (index + 1),
+    title: '需求 ' + (index + 1),
+    owner: '成员甲',
+    scope: 'frontend',
+  }))
+  const { state } = await x.apply('initialize', {
+    project: x.id,
+    version: 'R20',
+    mode: 'folder',
+    createRequirements: false,
+    tasks: { source: 'board', pages: [{ page: 1, totalPages: 1, items }] },
+  })
+  assert.equal(state.ledger.tickets.length, 20)
+  assert.equal(x.sessions.length, 1)
+  const tickets = ['REQ-3', 'REQ-18']
+  const batch = await x.batch({ tickets })
+  assert.deepEqual(batch.items.map((row) => row.action), ['create', 'create'])
+  assert.equal(x.sessions.length, 1)
+  assert.ok((await batch.run()).items.every((row) => row.outcome === 'ready'))
+  const after = await x.read()
+  assert.deepEqual(Object.keys(after.management).filter((id) => after.management[id].manager), tickets)
+  assert.equal(x.sessions.length, 3)
+  const repeat = await x.batch({ tickets })
+  assert.deepEqual(repeat.items.map((row) => row.action), ['bound', 'bound'])
+  const writes = x.calls.length
+  await repeat.run()
+  assert.ok(!x.calls.slice(writes).some((call) => ['launch', 'send'].includes(call[1])))
+  assert.ok(!x.calls.some((call) => call[0] === 'orchestration'))
+  assert.equal(after.assignments.length, 0)
+})
+
+test('批次丢失原生回执时保留已开的需求，会话按精确 ID 恢复后只补剩余项', async (t) => {
+  const x = await fixture(t)
+  await x.apply('initialize', {
+    project: x.id,
+    version: '批次恢复',
+    mode: 'folder',
+    createRequirements: false,
+    tasks,
+  })
+  const args = { tickets: ['REQ-1', 'REQ-2'] }
+  x.controls.badLaunch = 3
+  const batch = await x.batch(args)
+  assert.deepEqual((await batch.run()).items.map((row) => row.outcome), ['ready', 'pending'])
+  x.restart()
+  const persisted = await x.read()
+  assert.equal(persisted.management['REQ-1'].manager, x.sessions[1].orcaSessionId)
+  assert.equal(persisted.management['REQ-2'].manager, '')
+  assert.equal(persisted.pending[0].key, 'manager/REQ-2')
+  assert.deepEqual((await x.batch(args)).items.map((row) => row.action), ['bound', 'review'])
+  await x.apply('recover', { key: 'manager/REQ-2', verified: true, reason: '实机已核对原会话 ID' })
+  const resumed = await x.batch({ ...args, bindings: { 'REQ-2': x.sessions[2].orcaSessionId } })
+  assert.deepEqual(resumed.items.map((row) => row.action), ['bound', 'reuse'])
+  assert.ok((await resumed.run()).items.every((row) => row.outcome === 'ready'))
+  assert.equal((await x.read()).management['REQ-2'].manager, x.sessions[2].orcaSessionId)
+  assert.equal(x.sessions.length, 3)
+})
+
+test('已核实的新会话改名超时仍保留原 ID，续做不会再创建', async (t) => {
+  const x = await fixture(t)
+  await x.apply('initialize', {
+    project: x.id,
+    version: '批次命名',
+    mode: 'folder',
+    createRequirements: false,
+    tasks,
+  })
+  x.controls.badRename = 'chat2'
+  const args = { tickets: ['REQ-1', 'REQ-2'] }
+  const result = await (await x.batch(args)).run()
+  assert.deepEqual(result.items.map(({ outcome }) => outcome), ['ready', 'ready'])
+  assert.match(result.items[0].reason ?? '', /显示名称待核对/)
+  x.restart()
+  const state = await x.read()
+  assert.equal(state.management['REQ-1'].manager, x.sessions[1].orcaSessionId)
+  assert.equal(state.management['REQ-1'].managerName, undefined)
+  assert.ok(!state.pending.length)
+  assert.deepEqual((await x.batch(args)).items.map((row) => row.action), ['bound', 'bound'])
+  assert.equal(x.sessions.length, 3)
+})
+
+test('Bot 访问按本机 Bot ID 和原始开放会话精确核对', async () => {
+  const args: string[][] = []
+  const result: Args = { bot: '管家', chats: [{ id: 's1', closed: false }, { id: 's2', closed: true }] }
+  const native = new Native(async (call) => {
+    args.push(call)
+    return result
+  })
+  assert.equal(await native.verifyBotChat('b1', 'orca_session_id:s1'), 'orca_session_id:s1')
+  assert.deepEqual(args[0], ['bot', 'chats', '--bot', 'b1', '--all', '--environment', 'local', '--json'])
+  await assert.rejects(() => native.verifyBotChat('b1', 'orca_session_id:s2'), /已关闭/)
+  await assert.rejects(() => native.verifyBotChat('b1', 'orca_session_id:s3'), /无法核实/)
+  result.partial = true
+  await assert.rejects(() => native.verifyBotChat('b1', 'orca_session_id:s1'), /归属无法核实/)
 })

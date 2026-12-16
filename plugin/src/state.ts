@@ -1,5 +1,6 @@
 import type { Args, Detection, Ledger, Receipt, Start, RecordMap, Ticket, ReferenceLink } from './domain.ts'
 import { validateGrant, type RoleMode, type RolePermit } from './role-access.ts'
+import { validateReleaseChecklist, type ReleaseChecklist } from './release-checklist.ts'
 import { allLinks } from './links.ts'
 import { ensure, plain, plan, resolve, safe, str, validate, type Layer, type Stage } from './settings.ts'
 
@@ -89,6 +90,7 @@ export interface Delegation {
   receipt?: string
 }
 export interface Iteration extends Handoff {
+  releaseChecklist?: ReleaseChecklist
   stewardReceipt?: { actor: string; ref: string; message: string; receipt: string }
   roleUntil?: number
   roleMode?: RoleMode
@@ -169,8 +171,24 @@ export interface ManualStage {
   evidence: string
   basis: string
 }
+export const calibrationStates = ['未开始', '进行中', '待核对', '已核实完成'] as const
+export type CalibrationState = (typeof calibrationStates)[number]
+/** 历史进度可以脱离执行会话录入。凭据与派工、手工执行和产品验收分开。 */
+export interface StageCalibration {
+  id: string
+  stage: string
+  label: string
+  state: CalibrationState
+  source: string
+  evidence: string
+  editor: string
+  at: string
+  revision: number
+  basis: string
+}
 export interface Management extends Handoff {
   manual?: ManualStage[]
+  calibrations?: StageCalibration[]
   progressDigest?: string
   progressReceipt?: string
   executor?: 'manager' | 'plugin'
@@ -334,6 +352,16 @@ export function validateState(s: Snapshot) {
   }
   for (const i of s.iterations) {
     const p = find(s.projects, i.project, '所属项目')
+    if (i.releaseChecklist !== undefined) {
+      validateReleaseChecklist(i.releaseChecklist)
+      ensure(
+        i.releaseChecklist.revision <= s.revision &&
+          i.releaseChecklist.tickets.every((id) =>
+            s.ledger.tickets.some((ticket) => ticket.iteration === i.id && ticket.id === id),
+          ),
+        '提测清单含其他版本的需求或修订',
+      )
+    }
     if (i.shared) {
       ensure(
         i.shared.repoId === p.orcaProject &&
@@ -429,6 +457,25 @@ export function validateState(s: Snapshot) {
         '手工阶段凭证不完整',
       )
     }
+    const calibrations = s.management[t.id].calibrations
+    if (calibrations !== undefined) {
+      ensure(
+        Array.isArray(calibrations) &&
+          new Set(calibrations.map((x) => x.id)).size === calibrations.length &&
+          calibrations.every(
+            (x) =>
+              [x.id, x.stage, x.label, x.source, x.evidence, x.editor, x.basis].every(
+                (v) => typeof v === 'string' && v.trim(),
+              ) &&
+              calibrationStates.includes(x.state) &&
+              Number.isSafeInteger(x.revision) &&
+              x.revision >= 0 &&
+              x.revision <= s.revision &&
+              Number.isFinite(Date.parse(x.at)),
+          ),
+        '历史阶段凭证不完整',
+      )
+    }
   }
   const dispatches = new Set<string>()
   for (const job of s.assignments) {
@@ -521,15 +568,49 @@ function outdated(
   return false
 }
 
+function calibrationBasis(
+  p: Project,
+  target: Project,
+  i: Iteration,
+  t: Ticket,
+  stage: Stage,
+  refs: ReferenceLink[],
+) {
+  const work = t.work
+    ?.filter(
+      (row) =>
+        !(stage.side === 'frontend' && row.scope === 'backend') &&
+        !(stage.side === 'backend' && row.scope === 'frontend'),
+    )
+    .map((row) => [row.externalId, row.scope, row.title, row.description ?? ''])
+    .sort()
+  const keys = new Set([...stage.inputs, 'prd', 'document', 'contract'])
+  if (stage.side !== 'backend') keys.add('design')
+  if (stage.write || stage.id === 'joint' || stage.id === 'verify') keys.add('code')
+  for (const ref of refs) if (keys.has(ref.kind)) keys.add('ref.' + ref.id)
+  const inputs = Object.entries(t.inputs).filter(([key]) => keys.has(key)).sort()
+  return JSON.stringify([
+    [p.id, p.root, i.id, i.version],
+    [t.id, t.scope, work],
+    [target.id, target.root, target.branch, target.enabled],
+    [stage.id, stage.side, stage.enabled, stage.write, [...stage.paths].sort(), [...stage.deps].sort()],
+    inputs,
+  ])
+}
+
 export function pipeline(s: Snapshot, args: Args) {
   const { p, i, t, values } = context(s, args)
   ensure(p && i && t, '请选择需求')
   const m = s.management[t.id]
   const refs = allLinks(i, t)
   const materials = new Set(refs.map((x) => x.id + '@' + x.revision))
+  const calibrations = new Map(m.calibrations?.map((entry) => [entry.stage, entry]))
   const rows = plan(values.stages as Stage[], t.scope).map((stage) => {
     const child = s.projects.find((x) => x.id === m.targets[stage.id] && x.id !== p.id)
-    if (child && targetManual(s, p, i, m, child, stage.id)) stage.independent = false
+    const mapped = child
+      ? (targetSettings(s, p, i, m, child).stages as Stage[]).find((row) => row.id === stage.id)
+      : undefined
+    if (mapped?.independent === false) stage.independent = false
     const jobs = s.assignments.filter((j) => j.ticket === t.id && j.stage.id === stage.id)
     const last = jobs.at(-1)
     const missing = stage.inputs.filter((k) => !t.inputs[k])
@@ -549,6 +630,12 @@ export function pipeline(s: Snapshot, args: Args) {
       needsReview: false,
       parentResults: [] as NonNullable<Assignment['parentResults']>,
       manual: undefined as ManualStage | undefined,
+      calibration: undefined as StageCalibration | undefined,
+      calibrationStale: false,
+      calibrationBasis:
+        calibrations.has(stage.id) || args.stage === stage.id
+          ? calibrationBasis(p, child ?? p, i, t, mapped ? { ...mapped, deps: stage.deps } : stage, refs)
+          : '',
       basis: '',
       pending,
     }
@@ -563,8 +650,21 @@ export function pipeline(s: Snapshot, args: Args) {
     for (const parent of parents) visit(parent)
     row.waiting = parents.filter((x) => !x.completed || x.waiting.length).map((x) => x.stage.id)
     row.parentResults = parents
-      .map((x) => ({ stage: x.stage.id, result: x.manual?.id ?? x.last?.id ?? '' }))
+      .map((x) => ({
+        stage: x.stage.id,
+        result: x.manual?.id ?? x.last?.id ?? (x.completed ? x.calibration?.id : undefined) ?? '',
+      }))
       .sort((a, b) => a.stage.localeCompare(b.stage))
+    const calibration = calibrations.get(stage.id)
+    // 只补没有该阶段执行凭据的历史，现有回执与手工阶段记录继续按原路径判定。
+    if (calibration && !pending && !last && !m.manual?.some((entry) => entry.stage === stage.id)) {
+      row.calibrationStale = calibration.basis !== row.calibrationBasis
+      if (!row.calibrationStale) {
+        row.calibration = calibration
+        row.completed = calibration.state === '已核实完成' && !row.waiting.length
+        return
+      }
+    }
     if (stage.independent !== false) {
       if (
         row.completed &&
@@ -601,7 +701,7 @@ export function pipeline(s: Snapshot, args: Args) {
       stage,
       effective.workflow,
       last?.id,
-      parents.map((x) => x.manual?.id ?? x.last?.id),
+      parents.map((x) => x.manual?.id ?? x.last?.id ?? (x.completed ? x.calibration?.id : undefined)),
     ])
     if (
       !pending &&
@@ -623,9 +723,4 @@ export function pipeline(s: Snapshot, args: Args) {
   }
   rows.forEach(visit)
   return rows
-}
-
-function targetManual(s: Snapshot, p: Project, i: Iteration, m: Management, target: Project, id: string) {
-  const config = targetSettings(s, p, i, m, target)
-  return (config.stages as Stage[]).find((x) => x.id === id)?.independent === false
 }

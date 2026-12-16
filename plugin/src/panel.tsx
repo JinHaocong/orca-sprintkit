@@ -477,6 +477,13 @@ function Detail() {
               </Collapsible>
               {field('eventId', '事件编号（新一轮可选填）')}
               {select('conclusion', '产品结论', Object.fromEntries(conclusions.map((x) => [x, x])), '未测')}
+              {t.scope === 'fullstack' &&
+                select('coverage', '本次实测范围', {
+                  unspecified: '待核对，仅留证',
+                  frontend: '前端',
+                  backend: '后端',
+                  fullstack: '前后端均有证据',
+                }, 'unspecified')}
               {button(
                 '保存验收证据',
                 () =>
@@ -488,6 +495,9 @@ function Detail() {
                     ),
                     versions: JSON.parse(value('inputs', JSON.stringify(evidenceVersions(i, t)))),
                     result: value('conclusion', '未测'),
+                    ...(t.scope === 'fullstack' && value('coverage', 'unspecified') !== 'unspecified'
+                      ? { coverage: value('coverage') }
+                      : {}),
                   }),
                 true,
               )}

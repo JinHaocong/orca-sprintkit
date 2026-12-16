@@ -148,9 +148,11 @@ export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native, 
   })
   orca.panels.handle('boardCommand', async (cmd, { panel }) => {
     // 文档输入不构成变更指令。看板只接受用户发起的限定操作，复用 Core 的预览和修订令牌。
-    const allowed = ['period', 'report', 'import', 'references']
+    const allowed = ['period', 'report', 'import', 'references', 'calibrateStage', 'releaseChecklist']
     if (panel.surface === 'panel')
       allowed.push('open', 'config', 'question', 'select', 'discover', 'boardPath')
+    if (panel.surface === 'editor' && ['workbench', 'center'].includes(panel.contributionId))
+      allowed.push('select')
     if (
       !allowed.includes(cmd.op) ||
       !cmd.args?.project ||

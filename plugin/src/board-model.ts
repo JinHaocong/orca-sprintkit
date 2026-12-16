@@ -4,6 +4,7 @@ import { ensure, scopes } from './settings.ts'
 import { find, context, type Snapshot, type Iteration } from './state.ts'
 import { bookmark } from './board-file.ts'
 import { progress } from './setup.ts'
+import { releaseChecklist } from './release-checklist.ts'
 
 export type Target = { project: string; iteration: string }
 export type Selection = Target & { ticket: string; stage: string }
@@ -27,7 +28,7 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
       const progressView = ticketProgress(s, t)
       const { state, rows } = progressView
       const stages = rows.map((row) => {
-        const { stage, last, missing, waiting, completed, manual, pending } = row
+        const { stage, last, missing, waiting, completed, manual, pending, calibration, calibrationStale } = row
         const { id, label, agent, model, effort, keep, auto, start } = stage
         const receipt = pending || last?.unverifiedSince ? 'unknown' : last?.receipt.state || ''
         const done = !pending && completed
@@ -45,7 +46,9 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
           detail,
           missing,
           waiting,
-          date: manual?.at || last?.at || '',
+          date: manual?.at || last?.at || calibration?.at || '',
+          calibration: t.id === selected?.ticket ? calibration : undefined,
+          calibrationStale,
           lastCheckedAt: last?.lastCheckedAt || '',
           unverifiedSince: last?.unverifiedSince || '',
           job: pending ? '' : last?.id || '',
@@ -77,7 +80,13 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
         evidence:
           t.id === selected?.ticket
             ? t.criteria.map((c) =>
-                [c.id, c.result, c.review ? '待复核' : '', c.evidence].filter(Boolean).join(' · '),
+                [
+                  c.id,
+                  c.result,
+                  c.coverage ? scopes[c.coverage] : t.scope === 'fullstack' && c.result === '已验收' ? '覆盖待确认' : '',
+                  c.review ? '待复核' : '',
+                  c.evidence,
+                ].filter(Boolean).join(' · '),
               )
             : [],
       }
@@ -106,6 +115,7 @@ export function boardView(s: Snapshot, i: Iteration | undefined, selected?: Sele
     projectName: p?.name || '',
     version: i?.version || '',
     period: i?.period,
+    releaseChecklist: releaseChecklist(i),
     workspace: !!i?.workspace,
     path: i?.boardPath || '',
     bookmark: i ? bookmark(i) : '',

@@ -7,10 +7,15 @@ import { boardRead, mountBoard } from '../plugin/src/board.ts'
 import { boardView, type BoardRequest, type BoardResult } from '../plugin/src/board-model.ts'
 import { bookmark } from '../plugin/src/board-file.ts'
 
-function setup() {
+function setup(sameProject = false) {
   const state = migrate(fixture().current)
   const old = state.iterations[0]
-  const second = { ...old, id: '0009012345678901234567', version: 'R13', project: 'service' }
+  const second = {
+    ...old,
+    id: '0009012345678901234567',
+    version: 'R13',
+    project: sameProject ? old.project : 'service',
+  }
   state.iterations.push(second)
   const original = { project: old.project, iteration: old.id }
   const next = { project: second.project, iteration: second.id }
@@ -96,8 +101,9 @@ test('分工入口只投影当前迭代的分工链接，优先来源排前，�
 })
 
 // Exercise the editor's actual subscriptions in memory. No file, native host or browser is opened.
-function frame(t: TestContext) {
-  const x = setup()
+function frame(t: TestContext, sameProject = false) {
+  const x = setup(sameProject)
+  let focused = true
   const handlers = new Map<string, (event: unknown) => unknown>()
   const docListener = (key: string, fn: (event: unknown) => unknown) => handlers.set(key, fn)
   const input = { value: '', oninput: () => {} }
@@ -117,6 +123,7 @@ function frame(t: TestContext) {
       addEventListener: docListener,
       querySelector: () => el,
       activeElement: null,
+      hasFocus: () => focused,
     },
     window: { addEventListener: docListener },
     HTMLButtonElement: class {},
@@ -143,12 +150,14 @@ function frame(t: TestContext) {
     handlers.get(name)!(event)
     await new Promise<void>((ok) => setImmediate(ok))
   }
-  return { ...x, desk, input, root, trigger }
+  const setFocus = (value: boolean) => (focused = value)
+  return { ...x, desk, input, root, trigger, setFocus }
 }
 test('临时看板在当前标签收到 changed 时立即切换并清理筛选，重新聚焦仍是新版本', async (t) => {
   const { state, next, switchTo, desk, input, root, trigger } = frame(t)
   await desk.start({ value: '', onReplace() {} })
   await desk.show()
+  assert.match(root.innerHTML, /data-action="versions"[^>]*>R12/)
   input.value = '查旧版本'
   input.oninput()
   state.revision++
@@ -157,12 +166,13 @@ test('临时看板在当前标签收到 changed 时立即切换并清理筛选�
   switchTo(next.project, next.iteration)
   await trigger('changed', { revision: state.revision })
   assert.equal(desk.current()?.iteration, next.iteration)
+  assert.match(root.innerHTML, /data-action="versions"[^>]*>R13/)
   assert.ok(!root.innerHTML.includes('查旧版本'))
   await trigger('focus')
   assert.equal(desk.current()?.iteration, next.iteration)
 })
 test('固定标签不会因其他地方切换版本而切换，替换为临时文档才跟随', async (t) => {
-  const { state, old, next, switchTo, desk, trigger } = frame(t)
+  const { state, old, next, switchTo, desk, root, trigger } = frame(t)
   let replace!: (v: string) => void
   await desk.start({
     value: bookmark(old),
@@ -171,6 +181,8 @@ test('固定标签不会因其他地方切换版本而切换，替换为临时�
     },
   })
   await desk.show()
+  assert.match(root.innerHTML, /固定入口/)
+  assert.doesNotMatch(root.innerHTML, /data-action="versions"/)
   switchTo(next.project, next.iteration)
   await trigger('changed', { revision: state.revision })
   assert.equal(desk.current()?.iteration, old.id)
@@ -179,4 +191,27 @@ test('固定标签不会因其他地方切换版本而切换，替换为临时�
   await new Promise<void>((ok) => setImmediate(ok))
   assert.equal(desk.current()?.iteration, next.iteration)
   assert.equal(desk.fixed(), false)
+  assert.match(root.innerHTML, /data-action="versions"[^>]*>R13/)
+})
+test('同一文件夹的后台固定标签首次加载及刷新都不会改右栏，聚焦后可恢复原需求', async (t) => {
+  const { state, old, original, next, desk, events, request, switchTo, trigger, setFocus } = frame(t, true)
+  const selection = { ...original, ticket: 'REQ-2', stage: 'frontend' }
+  await request({ op: 'choose', selection, revision: state.revision })
+  switchTo(next.project, next.iteration)
+  assert.equal(next.project, original.project)
+  setFocus(false)
+  await desk.start({ value: bookmark(old), onReplace() {} })
+  await desk.show()
+  state.revision++
+  await trigger('changed', { revision: state.revision })
+  assert.equal(desk.current()?.iteration, old.id)
+  assert.equal((await request({ op: 'view' })).view?.iteration, next.iteration)
+  assert.equal(events.length, 1)
+  setFocus(true)
+  await trigger('focus')
+  const active = (await request({ op: 'view' })).view
+  assert.equal(active?.iteration, original.iteration)
+  assert.equal(active?.ticket, selection.ticket)
+  assert.equal(active?.stage, selection.stage)
+  assert.equal(events.length, 2)
 })

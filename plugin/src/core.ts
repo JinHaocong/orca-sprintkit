@@ -65,6 +65,8 @@ import { folderIdentity } from './folder-cli.ts'
 import { registrationId } from './identity.ts'
 import { changeLinks, syncInputs, address, allLinks, assignmentKeys } from './links.ts'
 import { directory, skillFolder, projectManifest, importManifest, batch } from './manifest.ts'
+import { isConversationActor, planCalibration, planConversation } from './conversation.ts'
+import { planReleaseChecklist, releaseChecklist } from './release-checklist.ts'
 
 export interface Services {
   enableRoles?: () => Promise<void>
@@ -105,7 +107,7 @@ export class Core {
   readonly native: Native
   readonly host: Services
   private readonly storage: Store
-  private previews = new Map<string, string>()
+  private previews = new Map<string, { signature: string; expires?: number }>()
   constructor(storage: Store, host: Services, native = new Native()) {
     this.storage = storage
     this.repo = new Repository(storage)
@@ -185,6 +187,11 @@ export class Core {
       try {
         const s = await this.repo.load()
         ensure(s.bridge, '请先在面板开启本机 MCP')
+        if (cmd.op === 'conversation') {
+          ensure(isConversationActor(actor), '请从原 Orca Bot 或总管会话发起指令')
+          const { state, ...response } = await this.execute(cmd, 'conversation:' + actor)
+          return { ...response, revision: state.revision }
+        }
         ensure(
           !isBound(s, actor) && !actor.startsWith('bot:'),
           '已绑定角色请使用本会话的按需读取与授权入口。',
@@ -309,6 +316,7 @@ export class Core {
               row.stage.independent !== false &&
               row.stage.auto &&
               row.stage.start !== '需手动确认' &&
+              !row.completed &&
               !row.last &&
               !row.missing.length &&
               !row.waiting.length,
@@ -346,6 +354,7 @@ export class Core {
   private async execute(cmd: Command, origin: string): Promise<Answer> {
     validateCommand(cmd)
     const { op, args: a = {}, confirm, revision } = cmd
+    const actor = origin.startsWith('conversation:') ? origin.slice('conversation:'.length) : ''
     let s: Snapshot
     try {
       s = await this.repo.load()
@@ -353,12 +362,15 @@ export class Core {
       if (op !== 'restore' || origin !== 'panel') throw e
       s = empty()
     }
-    if (origin === 'mcp') ensure(s.bridge, '请先在面板开启本机 MCP')
+    if (origin === 'mcp' || actor) ensure(s.bridge, '请先在面板开启本机 MCP')
+    if (op === 'conversation') ensure(isConversationActor(actor), '仅原 Orca Bot 或总管会话可发起指令')
     const { p, i, t, values, sources } = context(
       s,
-      a.level === 'personal' && ['effective', 'export'].includes(op) ? { ...a, personalOnly: true } : a,
+      op === 'conversation'
+        ? { personalOnly: true }
+        : a.level === 'personal' && ['effective', 'export'].includes(op) ? { ...a, personalOnly: true } : a,
     )
-    const target = t?.id || i?.id || p?.id || 'personal'
+    let target = t?.id || i?.id || p?.id || 'personal'
     const env = this.environment()
     const view = async () => {
       switch (op) {
@@ -424,7 +436,7 @@ export class Core {
                     retained: j.receipt.retained,
                   })),
                 }
-              : { delegation: i.delegation?.status }),
+                : { delegation: i.delegation?.status, releaseChecklist: releaseChecklist(i) }),
           }
         }
         case 'read':
@@ -480,10 +492,14 @@ export class Core {
       }
     }
     if (reads.includes(op)) return { state: s, data: await view() }
-    ensure(revision === s.revision, '修订冲突，请刷新并比对变更')
+    const baseRevision = revision ?? (actor && !confirm ? s.revision : undefined)
+    ensure(baseRevision === s.revision, '修订冲突，请刷新并比对变更')
     const original = structuredClone(s)
-    const fingerprint = hash({ op, a, revision, origin })
-    if (confirm) ensure(this.previews.has(confirm), '请重新预览后确认')
+    const fingerprint = hash({ op, a, revision: baseRevision, origin })
+    if (confirm) {
+      const prior = this.previews.get(confirm)
+      ensure(prior && (!prior.expires || prior.expires > Date.now()), '请重新预览后确认，原确认已使用或过期')
+    }
     let data: unknown,
       detail = '',
       hostKey = '',
@@ -561,7 +577,11 @@ export class Core {
           (t.inputs.code ? short(t.inputs.code) : '未登记') +
           ((data as Args)?.stale
             ? '。依赖或基线不符，仅保存为历史证据，不改变当前验收及返工。'
-            : ' · ' + String(a.result))
+            : ' · ' + String(a.result) +
+              (t.scope === 'fullstack'
+                ? ' · ' + ({ frontend: '前端', backend: '后端', fullstack: '前后端' }[String(a.coverage)] ||
+                  '端别未确认，保留证据')
+                : ''))
       }
       proof = hash([data, file?.digest, s.ledger])
       if (before === hash(s.ledger)) return { state: s, data }
@@ -586,6 +606,41 @@ export class Core {
         })
     } else
       switch (op) {
+        case 'conversation': {
+          const plan = await planConversation(s, a, actor, env)
+          if (!plan.detail) {
+            ensure(!confirm, '原计划已变化，请重新预览')
+            return { state: original, data: plan.data }
+          }
+          target = plan.target ?? target
+          detail = plan.detail
+          proof = plan.proof ?? ''
+          data = plan.data
+          const run = plan.run
+          if (run) after = async () => {
+            const result = await run()
+            data = typeof result === 'string' ? { ...(plan.data as Args), message: result } : result
+          }
+          break
+        }
+        case 'calibrateStage': {
+          ensure(origin === 'panel', '请从看板、右侧面板或原总管指令校准')
+          const plan = planCalibration(s, a, '面板用户')
+          data = plan.data
+          if (!plan.detail) return { state: original, data }
+          detail = plan.detail
+          proof = plan.proof
+          break
+        }
+        case 'releaseChecklist': {
+          ensure(origin === 'panel' && i, '请选择看板中的原迭代')
+          const plan = planReleaseChecklist(s, i, a)
+          i.releaseChecklist = plan.record
+          detail = plan.preview
+          proof = hash([i.id, detail])
+          data = plan.record
+          break
+        }
         case 'initialize': {
           ensure(p?.enabled, '请先接入并启用一个项目')
           const plan = await initialize(s, p, a, env)
@@ -1644,7 +1699,7 @@ export class Core {
     if (!confirm) {
       const token = randomUUID()
       if (this.previews.size >= 100) this.previews.delete(this.previews.keys().next().value!)
-      this.previews.set(token, signature)
+      this.previews.set(token, { signature, ...(actor ? { expires: Date.now() + 15 * 60_000 } : {}) })
       // 原始目标和配置仍参与签名，业务确认只显示本次效果。目录、命令信任与身份绑定有独立核对步骤。
       const explicit = [
         'project',
@@ -1661,7 +1716,11 @@ export class Core {
       const preview = explicit ? detail : detail.split('\n').map(clean).join('\n')
       return { state: original, preview, confirm: token, data }
     }
-    ensure(this.previews.get(confirm) === signature, '预览内容已变化，请重新核对')
+    const authorization = this.previews.get(confirm)
+    ensure(
+      authorization?.signature === signature && (!authorization.expires || authorization.expires > Date.now()),
+      '预览内容已变化或过期，请重新核对',
+    )
     this.previews.delete(confirm)
     if (op === 'restore')
       return { state: await this.repo.restore(a.key === 'previous' ? 'previous' : 'backup', proof) }

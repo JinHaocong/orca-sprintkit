@@ -1,6 +1,6 @@
 import { clean, fieldsText, eventLabel } from './words.ts'
 import { scopes } from './settings.ts'
-import { progress } from './delivery.ts'
+import { progress, uncoveredAcceptance } from './delivery.ts'
 import type { RecordMap, Ticket } from './domain.ts'
 import { context, pipeline, type Snapshot } from './state.ts'
 /** 最后一条需求尚未通过时，不能因界面取整得到 100%。 */
@@ -31,9 +31,13 @@ export function stageStatus(s: Snapshot, t: Ticket, row: ReturnType<typeof pipel
         : '待核对'
   if (row.last?.unverifiedSince || row.last?.receipt.state === 'unknown') return '待核对'
   if (row.needsReview) return '待复核'
-  if (row.completed) return row.manual ? '已手工登记' : '已完成'
+  if (row.completed && !row.calibration) return row.manual ? '已手工登记' : '已完成'
   if (row.last?.receipt.state === 'running') return '进行中'
   if (row.last?.receipt.state === 'failed') return '执行失败'
+  if (row.calibration?.state === '已核实完成')
+    return row.completed ? '历史已核实完成' : '历史已核实完成 · 前置待核对'
+  if (row.calibration) return '历史' + row.calibration.state
+  if (row.calibrationStale) return '历史记录待复核'
   if (row.stage.independent === false) return '待手工登记'
   return row.last?.receipt.state === 'done' ? '待补证据' : '待开始'
 }
@@ -50,6 +54,9 @@ export function ticketProgress(s: Snapshot, t: Ticket) {
   const failed = rows.filter((x) => x.last?.receipt.state === 'failed' && !x.pending)
   const unknown = rows.filter((x) => x.last?.receipt.state === 'unknown' || x.last?.unverifiedSince)
   const stale = rows.filter((x) => x.needsReview)
+  const historical =
+    rows.find((x) => x.calibration?.state === '进行中') ??
+    rows.find((x) => x.calibration?.state === '待核对' || x.calibrationStale)
   // 返工中下游旧结果会失效，只有可以着手的复核才抢占当前动作。
   const review = stale.find((x) => !x.waiting.length) ?? (!active.length && !queued ? stale[0] : undefined)
   const blocks = Object.keys(t.blocks).filter((k) => t.blocks[k] > 0)
@@ -87,6 +94,7 @@ export function ticketProgress(s: Snapshot, t: Ticket) {
     active[0]?.stage.id ||
     queued?.job?.stage.id ||
     review?.stage.id ||
+    historical?.stage.id ||
     todo?.stage.id ||
     rows.at(-1)?.stage.id ||
     ''
@@ -135,7 +143,15 @@ export function ticketProgress(s: Snapshot, t: Ticket) {
   }
   if (conclusion === '已验收') return result('已验收', '已验收', '已验收，核对提测和部署')
   if (pending || t.criteria.some((c) => c.review)) return result('进行中', '待复验', route || '复核验收依据')
-  const launched = s.assignments.some((j) => j.ticket === t.id) || rows.some((x) => x.manual)
+  if (historical)
+    return result(
+      '进行中',
+      historical.stage.label + ' · ' + stageStatus(s, t, historical),
+      '核对' + historical.stage.label + '的现有进度和依据',
+    )
+  const launched =
+    s.assignments.some((j) => j.ticket === t.id) ||
+    rows.some((x) => x.manual || x.calibration?.state === '已核实完成')
   const lane = launched || conclusion === '进行中' ? '进行中' : '未开始'
   // 补录的验证可能只覆盖部分交付范围，须核对对应的执行阶段。
   if (!launched && todo && t.criteria.length)
@@ -180,6 +196,10 @@ export function nextStep(s: Snapshot, t: Ticket) {
 }
 export function ticketFacts(s: Snapshot, t: Ticket, view = ticketProgress(s, t)): RecordMap {
   const stages = view.rows
+  const historical = stages
+    .filter((row) => row.calibration || row.calibrationStale)
+    .filter((row) => !view.step.startsWith(row.stage.label + ' · '))
+    .map((row) => clean(row.stage.label) + ' ' + stageStatus(s, t, row))
   return {
     ticket: label(t) + ' ' + clean(t.title),
     owner: clean(t.owner),
@@ -192,9 +212,19 @@ export function ticketFacts(s: Snapshot, t: Ticket, view = ticketProgress(s, t))
       '/' +
       stages.length +
       ' 阶段 · ' +
-      clean(view.step),
+      clean(view.step) +
+      (historical.length ? ' · ' + historical.join('、') : ''),
     criteria:
-      t.criteria.map((c) => c.id + ' ' + c.result + (c.review ? ' 待复核' : '')).join('、') || '未登记',
+      t.criteria
+        .map((c) =>
+          [
+            c.id,
+            c.result,
+            c.coverage ? scopes[c.coverage] : t.scope === 'fullstack' && c.result === '已验收' ? '覆盖待确认' : '',
+            c.review ? '待复核' : '',
+          ].filter(Boolean).join(' '),
+        )
+        .join('、') || '未登记',
     inputs: fieldsText(t.inputs),
     changes: t.changes
       .filter((x) => !x.startsWith('ref.'))
@@ -212,6 +242,8 @@ export function ticketFacts(s: Snapshot, t: Ticket, view = ticketProgress(s, t))
   }
 }
 export function iterationFacts(s: Snapshot, id: string, now = new Date()): RecordMap {
+  const iteration = s.iterations.find((i) => i.id === id)
+  const release = iteration?.releaseChecklist
   const tickets = s.ledger.tickets.filter((t) => t.iteration === id)
   const views = tickets.map((t) => ticketProgress(s, t))
   const groups = ['已验收', '进行中', '阻塞', '未开始'].map(
@@ -224,16 +256,25 @@ export function iterationFacts(s: Snapshot, id: string, now = new Date()): Recor
       (e.target === id || tickets.some((t) => t.id === e.target)) &&
       new Date(e.at).toDateString() === now.toDateString(),
   )
+  const releaseLine = release
+    ? [
+        '提测清单',
+        release.receipt ? '已登记外部回执' : '草稿',
+        release.tickets.length + ' 项需求',
+        clean(release.build || release.branch),
+        clean(release.environment),
+      ].join(' · ')
+    : ''
   return {
-    iteration: s.iterations.find((i) => i.id === id)?.version || '',
+    iteration: iteration?.version || '',
     progress: ['总数 ' + tickets.length, ...groups].join(' · '),
     tickets: tickets
       .map((t) => label(t) + ' ' + clean(t.title) + ' · ' + clean(t.owner) + ' · ' + scopes[t.scope])
       .join('\n'),
-    delivery: tickets
-      .filter((t) => Object.keys(t.delivery).length)
-      .map((t) => label(t) + ' ' + fieldsText(t.delivery))
-      .join('\n'),
+    delivery: [
+      releaseLine,
+      ...tickets.filter((t) => Object.keys(t.delivery).length).map((t) => label(t) + ' ' + fieldsText(t.delivery)),
+    ].filter(Boolean).join('\n'),
     evidence: tickets
       .flatMap((t) =>
         t.criteria.map(
@@ -254,13 +295,16 @@ export function iterationFacts(s: Snapshot, id: string, now = new Date()): Recor
       )
       .join('\n'),
     unverified: tickets
-      .flatMap((t) =>
-        t.criteria.length
+      .flatMap((t) => [
+        ...(t.criteria.length
           ? t.criteria
               .filter((c) => c.review || !['已验收', '不适用'].includes(c.result))
               .map((c) => label(t) + ' ' + c.id + ' 待验证')
-          : [label(t) + ' 未登记验收'],
-      )
+          : [label(t) + ' 未登记验收']),
+        ...uncoveredAcceptance(t).map((side) =>
+          label(t) + ' ' + (side === 'frontend' ? '前端' : '后端') + '正式验收待确认',
+        ),
+      ])
       .join('、'),
     changes:
       '今日 ' +

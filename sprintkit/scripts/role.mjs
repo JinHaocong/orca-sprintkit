@@ -72,6 +72,26 @@ async function botSelf() {
     throw Error('请在原本机管家会话执行')
   return 'bot:' + (bots[0].id ?? bots[0].botId)
 }
+export async function conversationCaller(args) {
+  const chat = current()
+  if (!chat) throw Error('未取得本机原会话身份，请在 Orca 原会话执行 SprintKit 指令。')
+  return ['setup-project', 'new-iteration', 'import-iteration'].includes(args?.command)
+    ? (await botSelf()) + '@' + chat
+    : chat
+}
+
+async function conversationFromStdin() {
+  let input = ''
+  process.stdin.setEncoding('utf8')
+  for await (const chunk of process.stdin) {
+    input += chunk
+    if (input.length > 512 * 1024) throw Error('请求过大，请拆分数据')
+  }
+  const { args, revision, confirm } = JSON.parse(input)
+  const caller = await conversationCaller(args)
+  return connect({ op: 'conversation', args, revision, confirm, caller }, undefined, 'endpoint')
+}
+
 export async function invoke(args, send = connect) {
   const { action, ref, section, revision, index, project, iteration, ticket, stage } = args
   if (
@@ -121,16 +141,18 @@ export async function invoke(args, send = connect) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [, , action, arg, revision, index] = process.argv
-    const result = await invoke({
-      action,
-      ...(action === 'context'
-        ? {
-            section: arg,
-            revision: revision === undefined ? undefined : parseInt(revision, 10),
-            index: index === undefined ? undefined : parseInt(index, 10),
-          }
-        : { ref: arg }),
-    })
+    const result = action === 'conversation'
+      ? await conversationFromStdin()
+      : await invoke({
+          action,
+          ...(action === 'context'
+            ? {
+                section: arg,
+                revision: revision === undefined ? undefined : parseInt(revision, 10),
+                index: index === undefined ? undefined : parseInt(index, 10),
+              }
+            : { ref: arg }),
+        })
     if (result.error) process.exitCode = 1
     console.log(result.message || result.error || JSON.stringify(result))
   } catch (e) {

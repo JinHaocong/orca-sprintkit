@@ -219,6 +219,36 @@ test('提交、推送、部署、提测与验收独立，模拟和真实联调�
   assert.equal(progress(t), '阻塞')
 })
 
+test('全栈验收需要确认双端覆盖，保留未注明范围的旧证据并核对当前基线', () => {
+  const { db, t, run } = setup()
+  run('scope', { scope: 'fullstack' })
+  run('accept', evidence())
+  assert.equal(progress(t), '进行中')
+  assert.match(summary(db, 'R1').unverified, /前端正式验收覆盖待确认.*\n.*后端正式验收覆盖待确认/)
+  run('accept', evidence({ coverage: 'frontend' }))
+  assert.equal(progress(t), '进行中')
+  assert.match(summary(db, 'R1').unverified, /后端正式验收覆盖待确认/)
+  run('accept', evidence({ id: 'A2', coverage: 'backend', result: 'Mock' }))
+  assert.equal(progress(t), '进行中')
+  run('accept', evidence({ id: 'A2', coverage: 'backend' }))
+  assert.equal(progress(t), '已验收')
+  run('link', { key: 'code', value: 'B2' })
+  run('accept', evidence({ coverage: 'frontend', baseline: 'B2' }))
+  assert.equal(progress(t), '进行中')
+  run('accept', evidence({ id: 'A2', coverage: 'backend', baseline: 'B2' }))
+  assert.equal(progress(t), '已验收')
+  assert.equal(t.criteria.length, 2)
+  assert.equal(t.history[0].coverage, undefined)
+})
+
+test('真实双端验收可以直接注明全栈覆盖，单端需求拒绝范围不匹配', () => {
+  const { t, run } = setup()
+  assert.throws(() => run('accept', evidence({ coverage: 'backend' })), /分端/)
+  run('scope', { scope: 'fullstack' })
+  run('accept', evidence({ coverage: 'fullstack' }))
+  assert.equal(progress(t), '已验收')
+})
+
 test('失败按原实现、原验收排序，重放去重，修复后仅复验，旧基线不得覆盖', () => {
   const { db, t, run } = setup()
   const failure = evidence({ result: '失败', actual: '仍在第 2 页' })

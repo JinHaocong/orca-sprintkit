@@ -49,6 +49,8 @@ export function eventLabel(op: string) {
         release: '更新交付',
         block: '更新阻塞',
         accept: '登记验收',
+        calibrateStage: '校准历史阶段',
+        releaseChecklist: '登记提测清单',
         dispatch: '提交阶段',
         collect: '收取派工回执',
         check: '核对执行结果',

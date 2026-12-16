@@ -3,6 +3,9 @@ import {
   actions,
   board,
   btn,
+  calibrateStage,
+  currentCard,
+  editReleaseChecklist,
   esc,
   fail,
   form,
@@ -123,10 +126,16 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
     const t = pending[0]
     return `<div class="bottomrow">${icon(60426, 19)}<strong>待我确认</strong><span class="cut">${esc(t.title + ' · ' + t.question)}</span>${space}${btn('pending', (pending.length > 1 ? '共 ' + pending.length + ' 项 · ' : '') + '查看需求' + icon(60060), 'row')}</div>`
   }
+  function versionControl(v: BoardView) {
+    if (pinned) return '<span class="cut" title="此标签固定显示本版">固定入口</span>'
+    if (v.versions.length > 1)
+      return btn('versions', esc(v.version) + icon(60084, 14), '', '切换看板迭代')
+    return ''
+  }
   function render() {
     const v = view
     if (!v.iteration) {
-      root.innerHTML = `<div class="stack"><h1>迭代看板</h1><p>接入项目和版本后，就可以在这里查看需求、阻塞和验收进度。</p><div class="row">${btn('startGuide', '开始使用', 'action main')}${btn('iterations', '选择迭代', 'action')}${btn('retry', '刷新', 'action')}</div></div>`
+      root.innerHTML = `<div class="stack"><h1>迭代看板</h1><div class="row">${v.versions.length ? btn('versions', '选择迭代', 'action main') : btn('startGuide', '开始使用', 'action main') + btn('iterations', '迭代管理', 'action')}${btn('retry', '刷新', 'action')}</div></div>`
       return
     }
     const status =
@@ -142,10 +151,11 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
     const control =
       document.activeElement instanceof HTMLButtonElement ? document.activeElement.dataset : undefined
     const cursor = field?.selectionStart
-    root.innerHTML = `<header class="sTitle"><h1>${esc(v.version)} 迭代看板</h1><div class="pill">${status}</div>${space}<div class="topactions">${btn('report', icon(60432) + '生成汇总', 'action')}${btn('add', icon(60000, 17) + '新增需求', 'action main')}</div></header>
- <div class="strip">${icon(60035)}<span class="cut">${esc(v.projectName)}</span><span class="slash">/</span>${btn('period', icon(60080, 15) + esc(cycle))}<span class="slash">/</span>${btn('assignment', icon(60181, 15) + '任务分工' + icon(60180, 13))}</div>
+    const version = versionControl(v)
+    root.innerHTML = `<header class="sTitle"><h1>${esc(v.version)} 迭代看板</h1><div class="pill">${status}</div>${space}<div class="topactions">${btn('report', icon(60432) + '生成汇总', 'action')}${btn('releaseChecklist', v.releaseChecklist?.receipt ? '提测回执' : '提测清单', 'action')}${btn('add', icon(60000, 17) + '新增需求', 'action main')}</div></header>
+ <div class="strip">${icon(60035)}<span class="cut">${esc(v.projectName)}</span>${version ? '<span class="slash">/</span>' + version : ''}<span class="slash">/</span>${btn('period', icon(60080, 15) + esc(cycle))}<span class="slash">/</span>${btn('assignment', icon(60181, 15) + '任务分工' + icon(60180, 13))}</div>
  ${metrics(v)}
- <div class="filters"><div class="boardswitch">${btn('grid', icon(60208, 17) + '看板', 'switcher' + (!list ? ' on' : ''))}${btn('list', icon(60183, 17) + '列表', 'switcher' + (list ? ' on' : ''))}</div>${space}<label class="search">${icon(60013, 15)}<input type="search" aria-label="搜索需求" placeholder="搜索需求" value="${esc(search)}"></label>${btn('filter', icon(60145) + (filter ? '已筛选' : '筛选'), 'row' + (filter ? ' on' : ''))}${btn('display', icon(60242, 17) + '显示', 'row' + (compact ? ' on' : ''))}</div>
+ <div class="filters"><div class="boardswitch">${btn('grid', icon(60208, 17) + '看板', 'switcher' + (!list ? ' on' : ''))}${btn('list', icon(60183, 17) + '列表', 'switcher' + (list ? ' on' : ''))}</div>${space}<label class="search">${icon(60013, 15)}<input type="search" aria-label="搜索需求" placeholder="搜索需求" value="${esc(search)}"></label>${v.ticket ? btn('calibrateStage', '校准阶段', 'row', '校准所选需求的阶段') : ''}${btn('filter', icon(60145) + (filter ? '已筛选' : '筛选'), 'row' + (filter ? ' on' : ''))}${btn('display', icon(60242, 17) + '显示', 'row' + (compact ? ' on' : ''))}</div>
  <div class="groups${list ? ' list' : ''}${compact ? ' compact' : ''}">${groups()}</div>${footer(v)}`
     root
       .querySelectorAll<HTMLButtonElement>('.issue,.switcher')
@@ -189,7 +199,8 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
     render()
   }
   async function focusBoard() {
-    if (!visible || !ready || !view?.iteration || container.querySelector('dialog[open]')) return
+    if (!visible || !document.hasFocus() || !ready || !view?.iteration || container.querySelector('dialog[open]'))
+      return
     const epoch = generation
     const result = await orca.plugin.request('board', {
       op: 'focus',
@@ -203,6 +214,25 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
   function reset() {
     scope = owner = lane = search = ''
     render()
+  }
+  function switchVersion(v: BoardView) {
+    if (pinned) return
+    const choices = v.versions.filter((version) => version.iteration !== v.iteration)
+    if (!choices.length) return
+    form(
+      '切换看板迭代',
+      `<label>项目与迭代<select name="iteration">${options(choices.map((version) => [version.iteration, version.label]))}</select></label>`,
+      '预览切换',
+      ({ iteration }, confirm) => {
+        const version = choices.find((row) => row.iteration === iteration)
+        if (!version) throw Error('未找到所选迭代，请刷新后重试')
+        return query(v, 'select', { project: version.project, iteration }, confirm)
+      },
+      async () => {
+        await refresh()
+        notice('已切换至 ' + view.projectName + ' · ' + view.version)
+      },
+    )
   }
   function add(v: BoardView) {
     form(
@@ -286,6 +316,8 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
         return navigate('首次使用')
       case 'iterations':
         return navigate('迭代管理')
+      case 'versions':
+        return switchVersion(v)
       case 'retry':
         close()
         await refresh()
@@ -328,13 +360,21 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
       case 'help':
         popup(
           '看板联动',
-          '<p>点击需求后，在 SprintKit 右栏查看阶段、资料或处理验收。使用工作台的「配置中心 → 偏好设置」开启自动绑定，或在右栏「设置」手工绑定看板。</p>',
+          '<p>点击需求后，可在看板校准阶段，也可在 SprintKit 右栏查看阶段、资料或处理验收。使用工作台的「配置中心 → 偏好设置」开启自动绑定，或在右栏「设置」手工绑定看板。</p>',
         )
         return
       case 'ticket':
         close()
         await choose(value)
         notice('在 SprintKit 右栏查看详情，或点「管理与验收」处理这项需求')
+        return
+      case 'calibrateStage': {
+        const ticket = currentCard(v)
+        if (ticket) calibrateStage(v, ticket, ticket.stages.find((s) => s.id === v.stage), refresh)
+        return
+      }
+      case 'releaseChecklist':
+        editReleaseChecklist(v, refresh)
         return
       case 'period':
         period(v, refresh)

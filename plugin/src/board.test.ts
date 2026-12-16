@@ -28,6 +28,8 @@ test('RC5 临时看板只读，按稳定 ID 跨标签联动，拒绝跨项目、
         .length,
       0,
     )
+    assert.equal((await worker.request('board', { op: 'view' })).view?.iteration, 'r12')
+    await worker.request('board', { op: 'focus', target: { project: 'portal', iteration: 'second' } })
     assert.equal((await worker.request('board', { op: 'view' })).view?.iteration, 'second')
     await worker.request('board', { op: 'focus', target })
     assert.equal((await worker.request('board', { op: 'view' })).view?.stage, 'frontend')
@@ -158,6 +160,74 @@ test('RC5 修订令牌绑定原需求和阶段，变更不更新已有执行快�
         })
       ).error,
     )
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('固定看板的阶段和提测表单只能保存原版本，预览及确认都不执行宿主动作', async () => {
+  const s = migrate(fixture().current)
+  const old = s.iterations[0]
+  const second = { ...old, id: 'second', version: 'R13' }
+  s.iterations.push(second)
+  s.current = second.id
+  const host = mockHost({ storage: { current: encode(s) as unknown as JsonValue } })
+  const worker = await mountWorker(main, { host })
+  try {
+    const opened = await worker.request('board', { op: 'view', document: bookmark(old) })
+    assert.equal(opened.view?.iteration, old.id)
+    assert.equal((await worker.request('board', { op: 'view' })).view?.iteration, second.id)
+    const calibration = {
+      op: 'calibrateStage',
+      revision: 0,
+      args: {
+        ...target,
+        ticket: 'REQ-3',
+        stage: 'analysis',
+        state: '进行中',
+        source: '旧会话',
+        evidence: '旧版需求分析记录',
+      },
+    }
+    const calibrationPreview = await worker.request('boardCommand', calibration)
+    assert.ok(calibrationPreview.confirm, calibrationPreview.error)
+    const calibrationApplied = await worker.request('boardCommand', { ...calibration, confirm: calibrationPreview.confirm })
+    assert.equal(calibrationApplied.revision, 1)
+    const phase = await worker.request('board', {
+      op: 'choose',
+      revision: 1,
+      selection: { ...target, ticket: 'REQ-3', stage: 'analysis' },
+    })
+    assert.equal(phase.view?.tickets.find((t) => t.id === 'REQ-3')?.stages[0].detail, '历史进行中')
+
+    const args = {
+      ...target,
+      tickets: ['REQ-2', 'REQ-3'],
+      branch: 'sample/qa',
+      build: 'build-9',
+      environment: '测试环境',
+      evidence: '验证记录',
+      outstanding: '待打印测试',
+      receipt: 'QA-123',
+    }
+    const cmd = { op: 'releaseChecklist', args, revision: 1 }
+    const preview = await worker.request('boardCommand', cmd)
+    assert.ok(preview.confirm, preview.error)
+    assert.equal(migrate(host.data().storage.current).iterations[0].releaseChecklist, undefined)
+    await worker.request('board', { op: 'focus', target: { project: target.project, iteration: second.id } })
+    assert.ok((await worker.request('boardCommand', {
+      ...cmd,
+      args: { ...args, iteration: second.id },
+      confirm: preview.confirm,
+    })).error)
+    assert.equal((await worker.request('boardCommand', { ...cmd, confirm: preview.confirm })).revision, 2)
+    const after = migrate(host.data().storage.current)
+    assert.equal(after.current, second.id)
+    assert.equal(after.iterations[0].releaseChecklist?.receipt, 'QA-123')
+    assert.equal(after.iterations[1].releaseChecklist, undefined)
+    assert.deepEqual(after.assignments, s.assignments)
+    assert.deepEqual(host.callsOf('agent.launch'), [])
+    assert.deepEqual(host.callsOf('workspace.open'), [])
   } finally {
     await worker.deactivate()
   }

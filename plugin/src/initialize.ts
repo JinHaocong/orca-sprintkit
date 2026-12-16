@@ -11,7 +11,7 @@ import {
   transfer as transferPermit,
 } from './role-access.ts'
 import { brief, delivered, transfer, hold } from './handoff.ts'
-import { short } from './words.ts'
+import { clean, short } from './words.ts'
 import type { Handoff, Delegation } from './state.ts'
 import { sameName } from './folder-cli.ts'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
@@ -19,7 +19,7 @@ import { join, basename } from 'node:path'
 import type { Args, Ticket, AgentChoice } from './domain.ts'
 import { intake } from './intake.ts'
 import { changeLinks } from './links.ts'
-import { ensure, formatName, shortTitle, str, plain } from './settings.ts'
+import { ensure, formatName, shortTitle, str, plain, safe } from './settings.ts'
 import { context, find, management, type Iteration, type Snapshot, type Project } from './state.ts'
 import { hash } from './store.ts'
 import { selector, type Inventory } from './projects.ts'
@@ -27,6 +27,7 @@ import { attachVersion, resolveWorkspace, sharedId, type Environment } from './v
 import { planShared } from './shared.ts'
 import { folderIdentity } from './folder-cli.ts'
 import { projectBot } from './setup.ts'
+import { ManagerRenameUnconfirmed } from './native.ts'
 
 interface Target extends Handoff {
   manager: string
@@ -201,6 +202,7 @@ export async function ensureManager(
   env: Environment,
   create: boolean,
   known?: string,
+  retainConfirmed = false,
 ) {
   const entry: Target = t ? management(s, t) : i
   const { values } = context(s, t ? { ticket: t.id } : { iteration: i.id })
@@ -215,25 +217,40 @@ export async function ensureManager(
   }
   if (!create) return
   ensure(values['bot.reuse'] !== '仅复用', '偏好为仅复用，请绑定已有总管')
-  const matches = (await env.native.chats(i.selector)).filter((row) => sameName(row.name, name))
-  ensure(!matches.length, '发现同名管理会话，请按 ID 绑定后重试 ' + name)
+  const before = await env.native.chats(i.selector)
+  ensure(!before.some((row) => sameName(row.name, name)), '发现同名管理会话，请按 ID 绑定后重试 ' + name)
   const choice: AgentChoice = {
     agent: String(values['bot.agent']),
     model: String(values['bot.model']),
     effort: String(values['bot.effort']),
   }
   const payload = transfer(s, i, t)
+  let namingUnconfirmed = false
   await journal(s, env, key, '创建 ' + name, async () => {
-    const session = await env.native.launch(i.selector, name, payload.prompt, choice)
+    let session: string
+    try {
+      session = await env.native.launch(
+        i.selector,
+        name,
+        payload.prompt,
+        choice,
+        retainConfirmed ? i.workspace : undefined,
+      )
+    } catch (error) {
+      if (!retainConfirmed || !(error instanceof ManagerRenameUnconfirmed)) throw error
+      session = error.session
+      namingUnconfirmed = true
+    }
     assignable(s, i, t, session)
     entry.manager = session
-    entry.managerName = name
+    if (!namingUnconfirmed) entry.managerName = name
     delivered(entry, payload.view, payload.prompt, 'journaled')
     if (!t && i.delegation?.kind === 'iteration') {
       i.delegation.actor = session
       i.delegation.receipt = 'journaled'
     }
   })
+  return namingUnconfirmed ? '已保留原会话，显示名称待核对' : undefined
 }
 /** 先保存发出的视图。回查只确认该视图，之后的变动单独计算。 */
 export async function shareManagers(
@@ -354,6 +371,129 @@ function authorizedRows(s: Snapshot, i: Iteration, ids: string[]) {
     ),
   )
 }
+
+interface BatchItem {
+  ticket: string
+  title: string
+  action: 'bound' | 'reuse' | 'create' | 'review'
+  reason?: string
+}
+const batchAction = { bound: '已绑定', reuse: '复用', create: '新建', review: '待核对' } as const
+
+/** 只处理用户点名的需求。预览和提交均由原迭代总管的角色入口保护。 */
+export async function planManagerBatch(s: Snapshot, i: Iteration, a: Args, env: Environment) {
+  const p = find(s.projects, i.project, '原项目')
+  ensure(p.enabled && i.manager && i.selector, '请先绑定已启用项目的迭代总管和工作区')
+  ensure(
+    Array.isArray(a.tickets) &&
+      a.tickets.length > 0 &&
+      a.tickets.length <= 20 &&
+      new Set(a.tickets).size === a.tickets.length,
+    '请选择 1 至 20 个不重复的需求编号',
+  )
+  const rows = authorizedRows(s, i, a.tickets.map((value) => str(value, '需求编号')))
+  ensure(new Set(rows).size === rows.length, '需求编号重复')
+  const bindings = a.bindings ?? {}
+  plain(bindings)
+  safe(bindings)
+  for (const [id, session] of Object.entries(bindings))
+    ensure(
+      rows.some((t) => t.id === id) &&
+        typeof session === 'string' &&
+        /^orca_session_id:[\w][\w.-]*$/.test(session),
+      '会话映射与所选需求不一致',
+    )
+  ensure(new Set(Object.values(bindings)).size === Object.keys(bindings).length, '同一会话不能绑定多个需求')
+  const w = await resolveWorkspace(s, p, i, i.workspace, env)
+  ensure(selector(w) === i.selector, '工作区映射变化，请先核对')
+  ensure(
+    !i.delegation || i.delegation.status === 'done',
+    '原交接仍在处理中，请先核对原记录或撤销授权',
+  )
+  await env.native.show(i.manager, i.workspace)
+  const chats = await env.native.chats(i.selector)
+  const plans = await Promise.all(
+    rows.map(async (t) => {
+      const entry = s.management[t.id]
+      const known = strOrEmpty(bindings[t.id])
+      const name = managerTitle(s, i, t)
+      const item: BatchItem = { ticket: t.id, title: short(t.title), action: 'review' }
+      if (s.pending.some((x) => x.key === 'manager/' + t.id)) {
+        item.reason = '上次创建结果未知，请先核对原操作与原会话 ID'
+      } else if (entry.manager || known) {
+        try {
+          ensure(!entry.manager || !known || entry.manager === known, '不能替换已绑定总管')
+          if (!entry.manager) ensure(!hold(t), hold(t))
+          const session = await env.native.show(known || entry.manager, i.workspace)
+          assignable(s, i, t, session)
+          item.action = entry.manager ? 'bound' : 'reuse'
+          return { item, t, name, session }
+        } catch (error) {
+          item.reason = clean(error instanceof Error ? error.message : '会话归属待核对')
+        }
+      } else if (hold(t)) item.reason = hold(t)
+      else if (context(s, { ticket: t.id }).values['bot.reuse'] === '仅复用')
+        item.reason = '偏好为仅复用，请先核对并选定现有会话'
+      else if (chats.some((chat) => sameName(chat.name, name)))
+        item.reason = '发现同名会话，请核对归属并按 ID 绑定'
+      else item.action = 'create'
+      return { item, t, name, session: '' }
+    }),
+  )
+  const items = plans.map(({ item }) => item)
+  const detail = [
+    i.version + ' · ' + p.name + ' · 核对 ' + items.length + ' 个需求总管',
+    ...items.map(
+      ({ ticket, title, action, reason }) =>
+        ticket + ' ' + title + ' · ' + batchAction[action] + (reason ? ' · ' + reason : ''),
+    ),
+    '仅处理这批需求，不启动 Worker。创建及发送消息可能消耗模型额度。',
+  ].join('\n')
+  const proof = hash([
+    i.id,
+    i.workspace,
+    i.manager,
+    plans.map(({ item, name, session }) => [item, name, session]),
+  ])
+  const run = async () => {
+    const result: (BatchItem & { outcome: 'ready' | 'review' | 'pending' | 'deferred' })[] = []
+    let interrupted = false
+    for (const { t, item, name, session } of plans) {
+      if (item.action === 'review') {
+        result.push({ ...item, outcome: 'review' })
+        continue
+      }
+      if (interrupted) {
+        result.push({ ...item, outcome: 'deferred' })
+        continue
+      }
+      try {
+        const warning =
+          item.action === 'create' ? await ensureManager(s, i, t, name, env, true, undefined, true) : undefined
+        if (item.action === 'reuse') {
+          await ensureManager(s, i, t, name, env, false, session)
+          await env.repo.save(s, 'coordinate', t.id, '按稳定 ID 复用需求总管')
+        }
+        await shareManagers(s, i, env, [t], false)
+        result.push({ ...item, ...(warning ? { reason: warning } : {}), outcome: 'ready' })
+      } catch (error) {
+        // 读取已落盘的占位。存储失败或修订冲突时，原快照不可继续写入。
+        ensure(hash(await env.repo.load()) === hash(s), '保存状态待核对，请重新读取原需求')
+        const pending = s.pending.some((x) => x.key === 'manager/' + t.id || x.key === 'share/' + t.id)
+        const reason = clean(error instanceof Error ? error.message : '需求总管操作失败')
+        result.push({ ...item, reason, outcome: pending ? 'pending' : 'review' })
+        interrupted = true
+      }
+    }
+    const ready = result.filter((row) => row.outcome === 'ready').length
+    const message =
+      '已核对 ' + ready + ' / ' + items.length + ' 个需求总管。' +
+      (ready < items.length ? '其余按列表核对或补齐。' : '') + '未启动 Worker。'
+    return { items: result, message }
+  }
+  return { detail, proof, items, run }
+}
+
 async function coordinate(
   s: Snapshot,
   i: Iteration,

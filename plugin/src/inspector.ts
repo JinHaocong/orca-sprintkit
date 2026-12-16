@@ -7,8 +7,10 @@ import {
   actions,
   board,
   btn,
+  calibrateStage,
   close,
   currentCard,
+  editReleaseChecklist,
   esc,
   fail,
   form,
@@ -71,13 +73,13 @@ function timeline(t: Card) {
   return `<div class="sideLabel">执行阶段${space}<small>${t.done} / ${t.stages.length} 已完成</small></div><div class="execution">${
     t.stages
       .map((s) => {
-        const waiting = s.detail === '待开始',
-          running = s.detail === '进行中'
+        const waiting = ['待开始', '历史未开始'].includes(s.detail),
+          running = ['进行中', '历史进行中'].includes(s.detail)
         const active = s.id === view.stage
         const cls =
           'stage' + (active ? ' running' : waiting ? ' wait' : !s.done && !running ? ' problem' : '')
         const mark = s.done ? icon(60082, 12) : running ? icon(60023) : waiting ? icon(60341) : icon(60012)
-        const date = s.done && s.date ? s.date.slice(5, 10).replace('-', '/') : s.detail
+        const date = s.done && s.date && !s.detail.startsWith('历史') ? s.date.slice(5, 10).replace('-', '/') : s.detail
         return btn(
           'stage',
           `<span class="mark">${mark}</span><span class="cut">${esc(s.label)}</span>${space}<small>${esc(date)}</small>`,
@@ -87,7 +89,8 @@ function timeline(t: Card) {
             s.detail,
             s.unverifiedSince ? '自 ' + new Date(s.unverifiedSince).toLocaleString() + ' 起未能核实回执' : '',
             s.lastCheckedAt ? '最近确认 ' + new Date(s.lastCheckedAt).toLocaleString() : '',
-            s.date ? '派工 ' + s.date : '',
+            s.date ? '记录时间 ' + s.date : '',
+            s.calibrationStale ? '原阶段校准依据已变化' : '',
             s.retained === true ? '宿主已保留会话' : s.retained === false ? '宿主未确认保留' : '',
             s.missing.length ? '缺少 ' + s.missing.join('、') : '',
           ]
@@ -97,7 +100,7 @@ function timeline(t: Card) {
         )
       })
       .join('') || '<p class="info">该需求没有启用阶段，请检查工作流。</p>'
-  }</div>`
+  }</div>${t.stages.length ? btn('calibrateStage', '校准阶段', 'action') : ''}`
 }
 function field(k: string, label: string, value: string, choices: string[], auto = false) {
   const opts = auto
@@ -171,7 +174,10 @@ function overview(v: BoardView) {
 }
 function page(v: BoardView) {
   const t = currentCard(v)
-  const header = `<nav class="sideTools">${tabs.map((name) => btn('tab', name, name === tab ? 'chosen' : '', '', name)).join('')}${space}${btn('refresh', icon(60215), '', '刷新数据')}</nav>`
+  const scope = v.iteration
+    ? `<div class="sideContext">${btn('tab', `<span class="cut">${esc(v.projectName)}</span><strong>${esc(v.version)}</strong>${icon(60084, 13)}`, '', `${v.projectName} · ${v.version} · 选择迭代`, '迭代')}</div>`
+    : ''
+  const header = `${scope}<nav class="sideTools">${tabs.map((name) => btn('tab', name, name === tab ? 'chosen' : '', '', name)).join('')}${space}${btn('refresh', icon(60215), '', '刷新数据')}</nav>`
   if (!v.iteration && !v.versions.length)
     return (
       header +
@@ -184,9 +190,9 @@ function page(v: BoardView) {
     .map((i) =>
       btn(
         'version',
-        esc(i.label) + (i.iteration === v.current ? space + icon(60082) : ''),
+        esc(i.label) + (i.iteration === v.iteration ? space + icon(60082) : ''),
         'item',
-        '',
+        i.iteration === v.iteration ? i.label + ' · 右栏当前迭代' : i.label,
         '' + i.iteration,
       ),
     )
@@ -196,7 +202,7 @@ function page(v: BoardView) {
     return (
       header +
       invitation(v.guide) +
-      `<div class="stack"><div class="line"><strong>项目与迭代</strong>${v.iteration ? openBoard : ''}</div>${versions}${v.iteration ? btn('period', '编辑周期', 'action') : ''}${guide}</div>`
+      `<div class="stack"><div class="line"><strong>项目与迭代</strong>${v.iteration ? openBoard : ''}</div>${versions}${v.iteration ? btn('period', '编辑周期', 'action') + btn('releaseChecklist', v.releaseChecklist?.receipt ? '提测回执' : '提测清单', 'action') : ''}${guide}</div>`
     )
   if (tab === '设置')
     return (
@@ -406,6 +412,12 @@ actions(async (action, value) => {
     case 'stage':
       await choose(t!.id, value)
       return
+    case 'calibrateStage':
+      if (t) calibrateStage(v, t, s, refresh)
+      return
+    case 'releaseChecklist':
+      editReleaseChecklist(v, refresh)
+      return
     case 'resource': {
       const resource = t?.links.find((x) => x.id === value)
       if (!resource) throw Error('资料已变化，请刷新后重新选择。')
@@ -466,8 +478,9 @@ actions(async (action, value) => {
       const row = v.versions.find((x) => x.iteration === value)!
       if (row.iteration === v.current) {
         const next = await board({ op: 'view', target: row })
-        apply(next)
-        await choose('')
+        const selected = await pick(next, next.ticket, next.stage)
+        tab = '概览'
+        apply(selected)
         return
       }
       dialogAction('切换至 ' + row.label, v, 'select', { project: row.project, iteration: row.iteration })

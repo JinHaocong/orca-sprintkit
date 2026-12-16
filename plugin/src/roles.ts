@@ -182,14 +182,18 @@ function dataFor(s: Snapshot, r: Role, a: Args) {
         actual: clean(c.actual),
         result: c.result,
         review: c.review,
+        ...(c.coverage ? { coverage: c.coverage } : {}),
         evidence: clean(c.evidence),
         baseline: clean(c.baseline),
       }))
   if (part === 'stages' && !job)
     return pipeline(s, { ticket: t.id }).map((row) => {
-      const { stage, last, waiting, missing, manual, needsReview, completed, pending } = row
+      const { stage, last, waiting, missing, manual, needsReview, completed, pending, calibration, calibrationStale } =
+        row
+      const detail = stageStatus(s, t, row)
+      const idle = calibration || calibrationStale ? detail : stage.independent === false ? '待手工登记' : '未启动'
       return {
-        detail: stageStatus(s, t, row),
+        detail,
         stage: stage.id,
         name: stage.label,
         state:
@@ -199,12 +203,13 @@ function dataFor(s: Snapshot, r: Role, a: Args) {
               ? '待复核'
               : manual
                 ? '已手工登记'
-                : last?.receipt.state || (stage.independent === false ? '待手工登记' : '未启动'),
+                : last?.receipt.state || idle,
         needsReview,
         completed,
         missing,
         waiting,
-        evidence: clean(manual?.evidence || last?.result || ''),
+        evidence: clean(manual?.evidence || last?.result || calibration?.evidence || ''),
+        ...(calibration ? { source: clean(calibration.source) } : {}),
       }
     })
   if (part === 'boundary' && job) {
@@ -529,7 +534,7 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
       ' 次执行结束，' +
       (!target && manual ? manual + ' 个阶段已手工登记，' : '') +
       t.criteria.filter((c) => !c.review && c.result === '已验收').length +
-      ' 项已验收。下一步，' +
+      ' 个验收项通过。下一步，' +
       clean(summary.next) +
       '。'
     if (

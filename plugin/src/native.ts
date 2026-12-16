@@ -128,6 +128,13 @@ class HostError extends Error {
   }
 }
 export class ManagerRequired extends Error {}
+export class ManagerRenameUnconfirmed extends Error {
+  readonly session: string
+  constructor(session: string) {
+    super('管理会话 ' + session + ' 已启动，命名未确认，请核对并复用')
+    this.session = session
+  }
+}
 
 /** 仅此处接触子进程。正文走标准输入，异常不回显 argv、stderr 或宿主原文。 */
 const execute: CLI = (args, cwd) =>
@@ -470,6 +477,24 @@ export class Native {
       '未找到唯一匹配的交接正文',
     )
   }
+  async verifyBotChat(botId: string, session: string) {
+    const id = identifier(botId, '本机 Bot ID')
+    const address = identifier(session, 'Bot 会话地址', sessionPattern)
+    const chat = address.slice('orca_session_id:'.length)
+    const data = await this.call(['bot', 'chats', '--bot', id, '--all'])
+    const list = rows(data.chats, 'Bot 会话')
+    localResult(data, list.length)
+    ensure(!data.partial && (data.botId === undefined || data.botId === id), 'Bot 会话目录归属无法核实')
+    const matches = list.filter((row) => row.id === chat)
+    ensure(matches.length === 1, '无法核实原 Bot 会话')
+    const row = matches[0]
+    localResult(row)
+    ensure(
+      row.closed === false && (row.botId === undefined || row.botId === id),
+      '原 Bot 会话已关闭或归属无法核实',
+    )
+    return address
+  }
   async handoffBot(id: string, body: string) {
     const data = await this.call([
       'orchestration',
@@ -730,9 +755,17 @@ export class Native {
     return flags({ ...choice, agent: defaults[0].agent })
   }
 
-  async launch(workspace: string, name: string, prompt: string, choice: AgentChoice): Promise<string> {
+  async launch(
+    workspace: string,
+    name: string,
+    prompt: string,
+    choice: AgentChoice,
+    verifiedWorkspace?: string,
+  ): Promise<string> {
     text(name, '管理会话名称')
-    const before = workspace.includes('::workspace:') ? await this.chats(workspace) : undefined
+    const shared = workspace.includes('::workspace:')
+    const exact = shared ? workspace.slice(3) : verifiedWorkspace
+    const before = exact ? await this.chats(workspace) : undefined
     ensure(!before?.some((row) => sameName(row.name, name)), '已有同名管理会话，请按 ID 绑定')
     const data = await this.call([
       'agent',
@@ -755,11 +788,16 @@ export class Native {
       throw new Error('请核对管理会话 ' + session + ' 的启动词投递，勿重复启动')
     }
     const chat = outcome.sessionId ?? launch.sessionId ?? session.slice('orca_session_id:'.length)
-    if (before) {
+    if (before && exact) {
       for (const part of [data, launch, outcome]) {
         localResult(part)
         ensure(
-          [part.workspaceId, part.worktreeId].every((v) => v === undefined || v === workspace.slice(3)),
+          [part.workspaceId, part.worktreeId].every(
+            (v) =>
+              v === undefined ||
+              v === exact ||
+              (!shared && ('folder:' + v === exact || 'folder:' + exact === v)),
+          ),
           '新会话回执不属于目标版本，禁止改名',
         )
       }
@@ -767,7 +805,7 @@ export class Native {
         !before.some((row) => row.session === session || row.chat === chat),
         '宿主返回了已存在的会话，禁止改名接管',
       )
-      await this.show(session, workspace.slice(3))
+      await this.show(session, exact)
       const matches = (await this.chats(workspace)).filter(
         (row) => row.session === session || row.chat === chat || sameName(row.name, name),
       )
@@ -779,7 +817,7 @@ export class Native {
     try {
       await this.renameChat(identifier(chat, '聊天会话'), name)
     } catch {
-      throw new Error('管理会话 ' + session + ' 已启动，命名未确认，请核对并复用')
+      throw new ManagerRenameUnconfirmed(session)
     }
     return session
   }

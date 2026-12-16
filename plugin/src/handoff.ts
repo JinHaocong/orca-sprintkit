@@ -17,15 +17,19 @@ const materials = (links: ReferenceLink[]) =>
       fingerprint: hash([name, url]),
     }))
     .sort(sorted)
+export const groupingReview = '来源分组待核对'
+
 export function hold(t: Ticket) {
   const parts = Object.keys(t.blocks).filter(
-    (k) => k.startsWith('范围待确认 ') || k.startsWith('来源未再出现'),
+    (k) => k.startsWith('范围待确认 ') || k.startsWith('来源未再出现') || k === groupingReview,
   )
   return parts
     .map((k) =>
       k.startsWith('范围')
         ? '范围待确认（' + (scopes[k.slice(6) as Ticket['scope']] || '请核对') + '）'
-        : '来源未再出现，暂停并核对',
+        : k === groupingReview
+          ? k
+          : '来源未再出现，暂停并核对',
     )
     .join('、')
 }

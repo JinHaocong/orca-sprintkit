@@ -11,11 +11,13 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
   const opening = new Map<string, Promise<string>>()
   let active = '',
     current = '',
+    intent = 0,
     seq = 0
   function changed(s: Snapshot) {
     if (current !== s.current) {
       current = s.current
       active = current
+      intent++
     }
   }
   function publish(i: Iteration) {
@@ -27,7 +29,6 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
     const hint = '请切回该版本的已有标签，或点标签栏「＋ → SprintKit」。在 SprintKit 右栏 → 设置可固定入口。'
     if (!i.boardPath) {
       if (i.id !== s.current) return '请在「迭代」中先切到 ' + i.version + '。' + hint
-      publish(i)
       return p.name + ' · ' + i.version + ' 未固定入口。' + hint
     }
     const location = await verifyBookmark(s, p, i, i.boardPath, {
@@ -42,7 +43,6 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
       '工作区打开失败',
     )
     ensure((await orca.host.call('editor.open', location)).opened, '宿主未确认打开文件')
-    publish(i)
     return '已请求打开 ' + p.name + ' · ' + i.version + '。如显示源码，请切换至「SprintKit」。'
   }
   async function handle(input: BoardRequest): Promise<BoardResult> {
@@ -50,11 +50,12 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
       const answer = await core.request({ op: 'read' })
       if (answer.error) throw Error(answer.error)
       const s = answer.state
-      changed(s)
+      if (input.op !== 'view') changed(s)
       if (input.op === 'focus') {
         // 旧标签的迟到焦点不能把新版本的右栏拉回旧版本。
         if (input.revision !== undefined && input.revision !== s.revision) return { revision: s.revision }
         const i = version(s, input.target)
+        intent++
         dismissCenter?.()
         if (active !== i.id) publish(i)
         return { message: '已定位版本', revision: s.revision }
@@ -71,6 +72,7 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
           '原需求或阶段已变化，请刷新',
         )
         choices.set(i.id, { project: i.project, iteration: i.id, ticket: x.ticket, stage: x.stage })
+        intent++
         dismissCenter?.()
         publish(i)
         return { view }
@@ -79,12 +81,15 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
         ensure(input.revision === undefined || input.revision === s.revision, '版本已更新，请刷新后重试')
         const i = input.target ? version(s, input.target) : s.iterations.find((row) => row.id === s.current)
         if (!i) return { message: '请点标签栏「＋ → SprintKit」，从工作台接入项目并选择迭代。' }
+        const request = ++intent
         let action = opening.get(i.id)
         if (!action) {
           action = open(s, i).finally(() => opening.delete(i.id))
           opening.set(i.id, action)
         }
-        return { message: await action }
+        const message = await action
+        if (request === intent && (i.boardPath || i.id === s.current)) publish(i)
+        return { message }
       }
       ensure(input.op === 'view', '未知看板操作')
       const token = input.document?.trim()
@@ -92,9 +97,8 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
         ? s.iterations.find((row) => bookmark(row) === token)
         : input.target
           ? version(s, input.target)
-          : s.iterations.find((row) => row.id === (input.document === undefined ? active : s.current))
+          : s.iterations.find((row) => row.id === (input.document === undefined && current === s.current ? active : s.current))
       ensure(!token || i, '此入口与本机迭代不匹配。请在 SprintKit 右栏 → 设置重新导出。')
-      if (token && i && i.id !== active) publish(i)
       return { view: boardView(s, i, i ? choices.get(i.id) : undefined) }
     } catch (e) {
       return { error: (e as Error).message }

@@ -128,6 +128,10 @@ button.ci{line-height:1}
 .bottomrow strong{color:var(--text);margin-right:10px}
 .bottomrow .row{gap:5px;color:var(--teal);font-weight:500}
 .details{min-height:100dvh;background:var(--panel);color:var(--card-text);border-left:1px solid var(--edge);padding:18px 20px;display:flex;flex-direction:column}
+.sideContext{margin-bottom:12px}
+.sideContext button{display:flex;align-items:center;gap:8px;max-width:100%;min-width:0;color:var(--secondary);font-size:13px}
+.sideContext strong{flex:none;color:var(--card-text);font-weight:560}
+.sideContext button:hover{color:var(--teal)}
 .sideTools{font-size:14px;gap:22px;border-bottom:1px solid var(--edge);height:36px;align-items:flex-start;color:var(--secondary);margin-bottom:22px}
 .sideTools .chosen{display:flex;align-items:start;height:36px;border-bottom:2px solid var(--primary);color:var(--card-text);font-weight:560}
 .asideTitle{gap:10px;color:var(--secondary)}
@@ -200,6 +204,9 @@ button.ci{line-height:1}
 :where(.stack) p,.info{color:var(--secondary)}
 .stack label{display:flex;flex-direction:column;gap:6px;font-size:14px}
 .stack :is(input,textarea,select),.item{width:100%;background:var(--card);border:1px solid var(--input);color:var(--card-text);padding:8px 10px;border-radius:6px;font:inherit}
+.qa-scope{border:1px solid var(--input);border-radius:6px;margin:0;max-height:12rem;min-width:0;overflow:auto;padding:8px 10px}
+.qa-scope label{align-items:flex-start;flex-direction:row;gap:8px;padding:4px 0}
+.qa-scope input{accent-color:var(--primary);flex:none;width:auto}
 .item{display:flex;gap:10px;align-items:center;text-align:left;font-size:14px}
 .stack .row,.line{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center}
 .stack .action,.line .action{margin:0}

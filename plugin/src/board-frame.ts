@@ -1,4 +1,4 @@
-import type { BoardView, BoardRequest, Target, Card } from './board-model.ts'
+import type { BoardView, BoardRequest, Target, Card, Step } from './board-model.ts'
 import type { Args } from './domain.ts'
 import { style } from './board-style.ts'
 
@@ -155,6 +155,7 @@ export function form(
       button.disabled = false
     }
   }
+  return f
 }
 export const input = (name: string, label: string, value = '', type = 'text', required = true) =>
   `<label>${esc(label)}<input name="${name}" type="${type}" value="${esc(value)}" ${required ? 'required' : ''}></label>`
@@ -167,6 +168,69 @@ export function period(v: BoardView, done: () => Promise<void>) {
     async () => {
       await done()
       notice('迭代周期已更新')
+    },
+  )
+}
+export function calibrateStage(v: BoardView, ticket: Card, stage: Step | undefined, done: () => Promise<void>) {
+  const steps = ticket.stages
+  if (!steps.length) throw Error('此需求没有可校准的阶段')
+  const initial = stage || steps.find((s) => s.id === ticket.current) || steps[0]
+  const state = initial.calibration?.state || '待核对'
+  const f = form(
+    '校准需求阶段',
+    `<p>${esc([v.projectName, v.version, ticket.number, ticket.title].join(' · '))}</p>
+    <label>阶段<select name="stage">${options(steps.map((s) => [s.id, s.label]), initial.id)}</select></label>
+    <label>状态<select name="state">${options(
+      ['未开始', '进行中', '待核对', '已核实完成'].map((label) => [label, label]),
+      state,
+    )}</select></label>
+    ${input('source', '来源', initial.calibration?.source)}
+    <label>依据<textarea name="evidence" required>${esc(initial.calibration?.evidence)}</textarea></label>
+    <p>执行回执优先。校准只记录阶段事实，不派工或登记正式验收。</p>`,
+    '预览阶段校准',
+    (fields, token) => query(v, 'calibrateStage', { ...fields, ticket: ticket.id }, token),
+    async (message) => {
+      await done()
+      notice(message)
+    },
+  )
+  f.querySelector<HTMLSelectElement>('select[name="stage"]')!.onchange = (e) => {
+    const row = steps.find((s) => s.id === (e.target as HTMLSelectElement).value)
+    f.querySelector<HTMLSelectElement>('select[name="state"]')!.value = row?.calibration?.state || '待核对'
+    f.querySelector<HTMLInputElement>('input[name="source"]')!.value = row?.calibration?.source || ''
+    f.querySelector<HTMLTextAreaElement>('textarea[name="evidence"]')!.value = row?.calibration?.evidence || ''
+  }
+}
+export function editReleaseChecklist(v: BoardView, done: () => Promise<void>) {
+  if (!v.tickets.length) throw Error('请先登记本迭代的需求')
+  const previous = v.releaseChecklist
+  const include = new Set(previous?.tickets)
+  const tickets = v.tickets
+    .map(
+      (t, index) =>
+        `<label><input type="checkbox" name="ticket-${index}"${include.has(t.id) ? ' checked' : ''}><span>${esc(t.number + ' ' + t.title)}</span></label>`,
+    )
+    .join('')
+  form(
+    '迭代提测清单',
+    `<p>${esc(v.projectName + ' · ' + v.version)} · ${previous?.receipt ? '已登记提测回执' : '回执待登记'}</p>
+    <fieldset class="qa-scope"><legend>本次纳入需求</legend>${tickets}</fieldset>
+    ${input('branch', '分支（与构建至少填写一项）', previous?.branch, 'text', false)}
+    ${input('build', '构建或提交', previous?.build, 'text', false)}
+    ${input('environment', '提测环境', previous?.environment)}
+    <label>验证证据<textarea name="evidence" required>${esc(previous?.evidence)}</textarea></label>
+    <label>已知遗留（无则填「无」）<textarea name="outstanding" required>${esc(previous?.outstanding)}</textarea></label>
+    ${input('receipt', '外部提测回执（留空保存草稿）', previous?.receipt, 'text', false)}
+    <p>请在外部系统完成提测后登记回执。</p>`,
+    '预览提测清单',
+    (data, token) => {
+      const { branch, build, environment, evidence, outstanding, receipt } = data
+      const tickets = v.tickets.filter((_, index) => data['ticket-' + index] === 'on').map((t) => t.id)
+      return query(v, 'releaseChecklist', { tickets, branch, build, environment, evidence, outstanding, receipt }, token)
+    },
+    async (message) => {
+      await done()
+      notice(message)
     },
   )
 }
