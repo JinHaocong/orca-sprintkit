@@ -272,6 +272,22 @@ export function validate(fields: Args) {
   plain(fields)
   safe(fields)
   for (const [key, value] of Object.entries(fields)) {
+    if (key === 'stageOrder' || key === 'inheritedStages') {
+      ensure(
+        Array.isArray(value) &&
+          value.length <= 50 &&
+          new Set(value).size === value.length &&
+          value.every((id) => typeof id === 'string' && /^[a-zA-Z][\w-]{0,47}$/.test(id)),
+        '阶段顺序或继承标识无效',
+      )
+      if (key === 'inheritedStages')
+        ensure(
+          Array.isArray(fields.stages) &&
+            value.every((id) => (fields.stages as Stage[]).some((x) => x.id === id)),
+          '继承的阶段不在本层阶段列表内',
+        )
+      continue
+    }
     if (/^role\.[a-zA-Z][\w-]*\.[a-zA-Z]+$/.test(key)) {
       const k = key.split('.')[2]
       ensure(Object.hasOwn(stageLabels, k), '未知角色字段 ' + key)
@@ -300,20 +316,49 @@ export class MissingStage extends Error {
     this.id = id
   }
 }
+
+/** 排序只改变稳定 ID 的顺序。既有快照继续有效，显式恢复的阶段在每次解析时从上级读取。 */
+export function clearStageFields(fields: Args) {
+  for (const k of Object.keys(fields))
+    if (k.startsWith('role.') || k === 'stageOrder' || k === 'inheritedStages') delete fields[k]
+}
+export function applyLayer(base: Args, patch: Args) {
+  const local = { ...base }
+  if (Object.hasOwn(patch, 'stages')) clearStageFields(local)
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete local[k]
+    else local[k] = v
+  }
+  return local
+}
+export function resetStage(local: Args, id: string) {
+  const patch: Args = Object.fromEntries(Object.keys(stageLabels).map((k) => ['role.' + id + '.' + k, null]))
+  if (local.stages) patch.inheritedStages = [...new Set([...((local.inheritedStages as string[]) || []), id])]
+  return patch
+}
 export function resolve(layers: Layer[]) {
   const values: Args = {},
     sources: RecordMap = {}
   for (const layer of [{ label: '内置默认', values: defaultFields }, ...layers]) {
     validate(layer.values)
     for (const [key, v] of Object.entries(layer.values)) {
-      if (key.startsWith('role.')) continue
-      values[key] = v
+      if (key.startsWith('role.') || key === 'stageOrder' || key === 'inheritedStages') continue
       sources[key] = layer.label
       if (key === 'stages') {
-        for (const k of Object.keys(sources)) if (k.startsWith('role.')) delete sources[k]
-        for (const row of v as Stage[])
+        const inherited = new Set(layer.values.inheritedStages as string[] | undefined)
+        const parent = values.stages as Stage[] | undefined
+        for (const k of Object.keys(sources))
+          if (k.startsWith('role.') && !inherited.has(k.split('.')[1])) delete sources[k]
+        values.stages = (v as Stage[]).map((row) => {
+          if (inherited.has(row.id)) {
+            const from = parent?.find((x) => x.id === row.id)
+            if (!from) throw new MissingStage(row.id)
+            return from
+          }
           for (const k of Object.keys(stageLabels)) sources['role.' + row.id + '.' + k] = layer.label
-      }
+          return row
+        })
+      } else values[key] = v
     }
     for (const [key, v] of Object.entries(layer.values)) {
       if (!key.startsWith('role.')) continue
@@ -322,6 +367,14 @@ export function resolve(layers: Layer[]) {
       if (!stages.some((x) => x.id === id)) throw new MissingStage(id)
       values.stages = stages.map((x) => (x.id === id ? { ...x, [k]: v } : x))
       sources[key] = layer.label
+    }
+    if (layer.values.stageOrder) {
+      const order = layer.values.stageOrder as string[]
+      const positions = new Map(order.map((id, index) => [id, index]))
+      // 上级移除的 ID 不再生效；新阶段按上级定义的顺序追加，绝不通过排序创建或删除阶段。
+      values.stages = [...(values.stages as Stage[])].sort(
+        (a, b) => (positions.get(a.id) ?? order.length) - (positions.get(b.id) ?? order.length),
+      )
     }
   }
   graph(values.stages as Stage[])

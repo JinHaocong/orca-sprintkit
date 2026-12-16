@@ -297,17 +297,40 @@ function markReview(t: Ticket, item: Evidence, reason: string) {
   if ((t.blocks[criterionBlock + item.id] ?? 0) < 2) route(t, 'verify', item.id, reason)
 }
 
-function link(t: Ticket, key: string, value: string) {
+export function reopenAfterWork(t: Ticket, label: string) {
+  for (const item of t.criteria)
+    if (item.result === '已验收' && !item.review) markReview(t, item, label + ' 已重新执行，请复核交付基线')
+}
+
+/** 已经保存的矛盾证据只能复核，不能据此推定之前的失败已修复。 */
+export function auditEvidence(t: Ticket) {
+  for (const item of t.criteria) {
+    if (item.result === '已验收' && !item.review && conflictsWithBaseline(t, item))
+      markReview(t, item, '历史验收与代码基线不一致')
+  }
+}
+function conflictsWithBaseline(t: Ticket, item: Evidence) {
+  return (
+    (!!t.inputs.code && t.inputs.code !== item.baseline) ||
+    (!!item.versions.code && item.versions.code !== item.baseline)
+  )
+}
+
+/** 任务分工仅用于定位和对账。登记或刷新链接不会改变产品依赖。 */
+export function linkInput(t: Ticket, key: string, value: string, category = key) {
   if (Object.hasOwn(t.inputs, key) && t.inputs[key] === value) return []
   const reason = `${key} ${Object.hasOwn(t.inputs, key) ? t.inputs[key] : '未关联'} → ${value}`
   t.inputs[key] = value
   t.changes.push(reason)
+  if (category === 'contract') {
+    delete t.confirmedContract
+  }
+  if (['galaxia', 'yuque', 'assignment'].includes(category)) return []
   const affected = []
   for (const item of t.criteria) {
     if (
-      Object.hasOwn(item.versions, key)
-        ? item.versions[key] !== value
-        : key === 'code' && item.baseline !== value
+      (Object.hasOwn(item.versions, key) && item.versions[key] !== value) ||
+      (key === 'code' && item.baseline !== value)
     ) {
       markReview(t, item, reason)
       affected.push(item.id)
@@ -327,10 +350,15 @@ function countBlock(t: Ticket, reason: string) {
   return { reason, count, escalated: count >= 2 }
 }
 
-function accept(t: Ticket, next: Evidence, newRound: boolean) {
+function accept(t: Ticket, next: Evidence, newRound: boolean, sourceKeys?: ReadonlySet<string>) {
   const index = t.criteria.findIndex((item) => item.id === next.id)
   const prev = t.criteria[index]
-  const dependencies = new Set([...Object.keys(next.versions), ...Object.keys(prev?.versions ?? {})])
+  // v2.2.0 表单曾把分工索引也放入依赖。忽略这些键，无需改写历史证据。
+  if (sourceKeys) for (const key of sourceKeys) delete next.versions[key]
+  const dependencies = new Set([
+    ...Object.keys(next.versions),
+    ...Object.keys(prev?.versions ?? {}).filter((k) => !sourceKeys?.has(k)),
+  ])
   const stale =
     Object.entries(next.versions).some(
       ([key, v]) => !Object.hasOwn(t.inputs, key) && (key.startsWith('ref.') || v.startsWith('ref:')),
@@ -339,9 +367,7 @@ function accept(t: Ticket, next: Evidence, newRound: boolean) {
       (k) =>
         Object.hasOwn(t.inputs, k) && (!Object.hasOwn(next.versions, k) || next.versions[k] !== t.inputs[k]),
     ) ||
-    (Object.hasOwn(t.inputs, 'code') &&
-      !Object.hasOwn(next.versions, 'code') &&
-      next.baseline !== t.inputs.code)
+    conflictsWithBaseline(t, next)
   // 迟到的旧基线只能补历史，不能覆盖当前结论或消除阻塞。
   if (stale) {
     next.review = true
@@ -388,12 +414,12 @@ function changeScope(t: Ticket, value: Scope) {
   for (const item of t.criteria) markReview(t, item, reason)
 }
 
-function update(t: Ticket, op: string, args: Args): unknown {
+function update(t: Ticket, op: string, args: Args, sourceKeys?: ReadonlySet<string>): unknown {
   switch (op) {
     case 'link':
-      return { affected: link(t, id(args.key, '资料名'), text(args.value, '资料版本')) }
+      return { affected: linkInput(t, id(args.key, '资料名'), text(args.value, '资料版本')) }
     case 'accept':
-      return accept(t, readEvidence(args), args.eventId !== undefined)
+      return accept(t, readEvidence(args), args.eventId !== undefined, sourceKeys)
     case 'scope':
       changeScope(t, scope(args.scope))
       return { scope: t.scope }
@@ -425,7 +451,13 @@ function update(t: Ticket, op: string, args: Args): unknown {
 }
 
 /** 只修改指定迭代的台账。可选 eventId 用于跨重启重放去重。 */
-export function deliver(ledger: Ledger, iteration: string, op: string, args: Args): unknown {
+export function deliver(
+  ledger: Ledger,
+  iteration: string,
+  op: string,
+  args: Args,
+  sourceKeys?: ReadonlySet<string>,
+): unknown {
   id(iteration, '迭代')
   object(args)
   check(args.iteration === undefined || args.iteration === iteration, '迭代不匹配')
@@ -440,7 +472,7 @@ export function deliver(ledger: Ledger, iteration: string, op: string, args: Arg
   else {
     const t = ledger.tickets.find((row) => row.iteration === iteration && row.id === target)
     check(t, '当前迭代找不到该需求')
-    result = update(t, op, args)
+    result = update(t, op, args, sourceKeys)
   }
   if (event) ledger.seen.push(event)
   return result
@@ -454,10 +486,15 @@ export function progress(ticket: Ticket): string {
     return '阻塞'
   if (
     ticket.criteria.some((item) => item.result === '已验收') &&
-    ticket.criteria.every((item) => !item.review && (item.result === '已验收' || item.result === '不适用'))
+    !ticket.pendingMaterials?.length &&
+    ticket.criteria.every(
+      (item) =>
+        !item.review &&
+        (item.result === '不适用' || (item.result === '已验收' && !conflictsWithBaseline(ticket, item))),
+    )
   )
     return '已验收'
-  return ticket.criteria.length || Object.keys(ticket.inputs).length ? '进行中' : '未开始'
+  return ticket.criteria.length ? '进行中' : '未开始'
 }
 
 /** 即时从当前证据重算。所有汇总值均为文本，可原样保存作历史报告的事实快照。 */

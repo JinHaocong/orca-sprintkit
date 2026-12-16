@@ -2,7 +2,7 @@
 
 在 Orca 里把一个版本拆成可跟进的需求。从看板选中一张卡片，就能找到资料、执行会话、当前阻塞和验收证据。一个仓库、一个模型就可以开始。
 
-**公开稳定版 v2.2.0**　·　Orca 桌面版 1.4.310+　·　[MIT](LICENSE)　·　[社区市场](https://orca.dev/plugins/jinhaocong/orca-sprintkit)　·　[下载正式版](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.2.0)　·　[更新记录](CHANGELOG.md)
+**公开稳定版 v2.2.1**　·　Orca 桌面版 1.4.310+　·　[MIT](LICENSE)　·　[社区市场](https://orca.dev/plugins/jinhaocong/orca-sprintkit)　·　[下载正式版](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.2.1)　·　[更新记录](CHANGELOG.md)
 
 **顶部「＋ → SprintKit」进入工作台，右侧同款单色图标处理当前事项。** 原看板和配置文件仍可打开，工作流支持直接删除阶段、移除依赖和恢复上级流程。
 
@@ -12,10 +12,10 @@
 
 ## 安装
 
-在 **Orca 设置 → 插件** 中查找 **SprintKit · 迭代协作**，核对发布者 `JinHaocong` 和版本。若社区目录仍显示旧版，可在「添加插件 → 从 Git URL 安装」粘贴 `https://github.com/JinHaocong/orca-sprintkit#v2.2.0`，或在终端执行以下命令。
+在 **Orca 设置 → 插件** 中查找 **SprintKit · 迭代协作**，核对发布者 `JinHaocong` 和版本。若社区目录仍显示旧版，可在「添加插件 → 从 Git URL 安装」粘贴 `https://github.com/JinHaocong/orca-sprintkit#v2.2.1`，或在终端执行以下命令。
 
 ```sh
-orca plugin install JinHaocong/orca-sprintkit@v2.2.0 --json
+orca plugin install JinHaocong/orca-sprintkit@v2.2.1 --json
 ```
 
 出现 `approval_required` 时，核对来源、提交、权限和 MCP 启动声明，再决定是否执行 Orca 当次返回的批准命令。Linux 在 Orca 管理的终端外使用 `orca-ide`。
@@ -43,6 +43,12 @@ orca plugin install JinHaocong/orca-sprintkit@v2.2.0 --json
 ```
 
 继续选「仅登记本地迭代」。确认后，三条任务会归成「商品搜索」和「订单导出」两个需求。前两条因共用编号 `S01` 而归组。此时不会启动 Worker，也不需要模型调用。
+
+## 看懂需求状态
+
+只贴分工或文档链接时，需求仍为「未开始」。总管待领取的任务不计入运行数。前后端并行时，只要一端失败，卡片就会标出「部分阻塞」。已验收的需求重新写入后要复核受影响的阶段。旧基线的证据只归档，不解除当前阻塞。
+
+并行写入前，在「处理需求与验收 → 交付范围与输入版本」确认契约版本。[查看状态判定与复核规则](docs/来源与报告.md#看板上的需求状态)
 
 ## 从分工到验收
 
@@ -101,12 +107,12 @@ orca plugin install JinHaocong/orca-sprintkit@v2.2.0 --json
 
 Orca 管理的智能体无需手填 JSON。SprintKit 在 macOS 或 Linux 上通过 `/bin/sh` 短命令核实引导文件的 SHA-256，再启动 Node.js。启动环境需提供 `sha256sum` 或 `shasum`，以及 Node.js 22.13 或更新版本。若引导文件尚未生成，请先打开工作台，再重开目标会话。本机桥接恢复时不会重发写操作。原会话派工仍需独立角色授权，可用同版 Skill 或能传递原会话身份的 MCP 客户端。[对话接入与故障排查](mcp/README.md)
 
-## v2.2.0 稳定版下载与参考
+## v2.2.1 稳定版下载与参考
 
 | 资源 | 用途 |
 | --- | --- |
-| [完整发行包](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.2.0/SprintKit-2.2.0.zip) · [SHA256SUMS](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.2.0/SHA256SUMS) | 校验后解压，从 `plugin/` 目录安装。 |
-| [独立 Skill](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.2.0/sprintkit-skill-2.2.0.zip) · [操作说明](sprintkit/SKILL.md) | 在原会话中按身份读取资料、接续任务。 |
+| [完整发行包](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.2.1/SprintKit-2.2.1.zip) · [SHA256SUMS](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.2.1/SHA256SUMS) | 校验后解压，从 `plugin/` 目录安装。 |
+| [独立 Skill](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.2.1/sprintkit-skill-2.2.1.zip) · [操作说明](sprintkit/SKILL.md) | 在原会话中按身份读取资料、接续任务。 |
 | [项目清单样例](examples/projects.json) · [来源与报告](docs/来源与报告.md) · [宿主适配](docs/宿主适配.md) | 多仓接入、数据核对和适配细节。 |
 | [SOP](SOP.md) · [原有技能](orca-iteration/SKILL.md) · [离线手册](Orca-SprintKit-v1.0.html) | 保留 v1.0 的手工协作方式。 |
 | [社区发布与复验](marketplace/README.md) | 在独立源码副本中运行 `npm ci --ignore-scripts` 和 `npm run verify`。 |

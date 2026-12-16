@@ -40,6 +40,7 @@ export function mountManagement(root: HTMLElement, navigate: (page: string) => v
     location = '',
     syncing = false
   let pendingJump: (() => void) | undefined
+  let queuedShow: { page: Page; ticket?: string } | undefined
   let notifyTarget = false
   let oldTicket = ''
   function schedule() {
@@ -79,25 +80,7 @@ export function mountManagement(root: HTMLElement, navigate: (page: string) => v
   function dirty() {
     if (disposed || !started) return false
     const w = read(wizardUi.wizard)
-    return (
-      busy() ||
-      !!read(ui.preview) ||
-      !!pendingJump ||
-      (!!w && (w.step !== 5 || !!w.pending)) ||
-      Object.keys(read(ui.draft)).some(
-        (key) =>
-          ![
-            'manualOpen',
-            'importOpen',
-            'botOpen',
-            'showPath',
-            'page',
-            'stage',
-            'template',
-            'openResult',
-          ].includes(key),
-      )
-    )
+    return busy() || ui.edited() || !!pendingJump || (!!w && (w.step !== 5 || !!w.pending))
   }
   function invoke(fn: () => unknown) {
     if (disposed || busy() || pendingJump) return
@@ -155,8 +138,10 @@ export function mountManagement(root: HTMLElement, navigate: (page: string) => v
       items = doc.createElement('div')
     summary.textContent = '高级管理'
     items.className = 'extra'
+    // 这三个页面内已有互相切换的按钮，仅从其他页面显示对应入口。
+    const settings = ['智能体与角色', '输出模板', '偏好设置']
     for (const [id, label] of Object.entries(sectionNames)) {
-      if (id === tab) continue
+      if (id === tab || (settings.includes(tab) && settings.includes(id))) continue
       items.append(button(label, () => jump(() => ui.jump(id))))
     }
     items.append(
@@ -166,12 +151,6 @@ export function mountManagement(root: HTMLElement, navigate: (page: string) => v
           ui.jump('工作台')
           opening = true
           schedule()
-        }),
-      ),
-      button('打开配置中心', () =>
-        jump(() => {
-          ui.jump(tab)
-          navigate('配置中心')
         }),
       ),
     )
@@ -187,6 +166,11 @@ export function mountManagement(root: HTMLElement, navigate: (page: string) => v
   function draw() {
     queued = false
     if (disposed || !started) return
+    if (queuedShow && !busy()) {
+      const next = queuedShow
+      queuedShow = undefined
+      show(next.page, next.ticket)
+    }
     if (opening && !busy()) {
       opening = false
       if (!read(ui.error)) void wizardUi.startWizard().catch(ui.fail)
@@ -196,7 +180,7 @@ export function mountManagement(root: HTMLElement, navigate: (page: string) => v
       tab = read(ui.tab)
     const next = route()
     const key = JSON.stringify([tab, s.selected, s.current, read(ui.ticket), read(ui.entry), !!w, w?.step])
-    const pos = key + '|' + String(!!read(ui.preview) || !!w?.pending)
+    const pos = key + '|' + String(!!read(ui.preview) || !!w?.pending || !!read(ui.leaving) || !!pendingJump)
     if (oldKey !== key) renderer.reset()
     toolbar(tab, !!w)
     try {
@@ -243,8 +227,18 @@ export function mountManagement(root: HTMLElement, navigate: (page: string) => v
   }
   function show(next: Page, ticket?: string) {
     if (disposed || syncing || !Object.hasOwn(destinations, next)) return
-    if (started && next === page && (ticket === undefined || ticket === read(ui.ticket))) return
-    if (started && busy()) return
+    if (started && busy()) {
+      // 后台重读与点击卡片可能同时发生。最后一次已确认导航在读取完毕后再执行。
+      queuedShow = { page: next, ticket }
+      return
+    }
+    if (
+      started &&
+      next === page &&
+      (ticket === undefined || ticket === read(ui.ticket)) &&
+      (next !== '管理与验收' || read(ui.tab) === destinations[next])
+    )
+      return
     const first = !started
     started = true
     page = next
@@ -260,6 +254,7 @@ export function mountManagement(root: HTMLElement, navigate: (page: string) => v
   function discard() {
     if (busy() || disposed || !started) return
     pendingJump = undefined
+    queuedShow = undefined
     opening = false
     oldKey = ''
     set(wizardUi.wizard, null)
@@ -275,5 +270,6 @@ export function mountManagement(root: HTMLElement, navigate: (page: string) => v
     scope.replaceChildren()
     renderer.reset()
   }
-  return { show, dirty, busy, discard, dispose }
+  const advanced = () => page === '管理与验收' && read(ui.tab) !== destinations[page]
+  return { show, dirty, busy, discard, dispose, advanced }
 }

@@ -1,5 +1,6 @@
 import type { Args, Detection, Ledger, Receipt, Start, RecordMap, Ticket, ReferenceLink } from './domain.ts'
 import { validateGrant, type RoleMode, type RolePermit } from './role-access.ts'
+import { allLinks } from './links.ts'
 import { ensure, plain, plan, resolve, safe, str, validate, type Layer, type Stage } from './settings.ts'
 
 export interface Project {
@@ -124,6 +125,11 @@ export interface SharedIntent {
   invalid?: boolean
 }
 export interface Assignment {
+  lastCheckedAt?: string
+  unverifiedSince?: string
+  confirmedContract?: string
+  parentResults?: { stage: string; result: string }[]
+  selection?: Pick<Stage, 'agent' | 'model' | 'effort'>
   scopeProof?: string
   criterion?: string
   ref?: string
@@ -201,6 +207,7 @@ export interface Snapshot {
     key: string
     action: string
     detail: string
+    runOnly?: boolean
     job?: Assignment
     shared?: SharedIntent
     material?: { session: string; version: string; iteration: string; ticket?: string }
@@ -462,10 +469,64 @@ export function targetSettings(
   ]).values
 }
 
+// 分工页只提供任务入口。除非明确指定为阶段输入，更新分工链接不影响已登记的实施证据。
+function evidenceInputs(inputs: RecordMap, refs: ReferenceLink[], stage: Stage) {
+  const omit = new Set(['assignment', 'galaxia', 'yuque'].filter((k) => !stage.inputs.includes(k)))
+  for (const ref of refs) if (omit.has(ref.kind)) omit.add('ref.' + ref.id)
+  // 兼容旧版手工凭据：链接已撤回时，原版本号里仍保留对应的资料 ID。
+  for (const kind of ['assignment', 'galaxia', 'yuque']) {
+    const value = inputs[kind]
+    if (omit.has(kind) && value?.startsWith('ref:')) omit.add('ref.' + value.slice(4).split('@')[0])
+  }
+  return Object.fromEntries(Object.entries(inputs).filter(([k]) => !omit.has(k) || stage.inputs.includes(k)))
+}
+
+function manualMatches(previous: ManualStage, basis: string, refs: ReferenceLink[], stage: Stage) {
+  if (previous.basis === basis) return true
+  try {
+    const old = JSON.parse(previous.basis)
+    // 旧数组中 t.inputs 位于成员和分工明细之后。
+    if (!Array.isArray(old) || !old[9]) return false
+    old[9] = evidenceInputs(old[9], refs, stage)
+    return JSON.stringify(old) === basis
+  } catch {
+    return false
+  }
+}
+
+/** 仅比较执行时实际绑定的资料及前置结论，不能把事后补充的可选资料当作历史依赖。 */
+function outdated(
+  job: Assignment,
+  inputs: RecordMap,
+  materials: Set<string>,
+  parents: NonNullable<Assignment['parentResults']>,
+) {
+  if (
+    job.parentResults &&
+    (parents.length !== job.parentResults.length ||
+      parents.some(
+        (p) => !job.parentResults!.some((old) => old.stage === p.stage && old.result === p.result),
+      ))
+  )
+    return true
+  if (job.materialKeys?.some((key) => !materials.has(key))) return true
+  const tracked = new Set([...job.stage.inputs, 'prd', 'document', 'contract'])
+  if (job.stage.side !== 'backend') tracked.add('design')
+  if (['joint', 'verify'].includes(job.stage.id)) tracked.add('code')
+  for (const key of tracked) {
+    if (!Object.hasOwn(job.versions, key)) continue
+    if (!Object.hasOwn(inputs, key) && !job.parentResults && !job.materialKeys) continue
+    if (job.versions[key] !== inputs[key]) return true
+  }
+  return false
+}
+
 export function pipeline(s: Snapshot, args: Args) {
   const { p, i, t, values } = context(s, args)
   ensure(p && i && t, '请选择需求')
   const m = s.management[t.id]
+  const refs = allLinks(i, t)
+  const materials = new Set(refs.map((x) => x.id + '@' + x.revision))
   const rows = plan(values.stages as Stage[], t.scope).map((stage) => {
     const child = s.projects.find((x) => x.id === m.targets[stage.id] && x.id !== p.id)
     if (child && targetManual(s, p, i, m, child, stage.id)) stage.independent = false
@@ -474,7 +535,10 @@ export function pipeline(s: Snapshot, args: Args) {
     const missing = stage.inputs.filter((k) => !t.inputs[k])
     const pending = s.pending.some((item) => item.job?.ticket === t.id && item.job.stage.id === stage.id)
     const completed =
-      !pending && last?.receipt.state === 'done' && (last.stage.complete !== '需登记证据' || !!last.result)
+      !pending &&
+      !last?.unverifiedSince &&
+      last?.receipt.state === 'done' &&
+      (last.stage.complete !== '需登记证据' || !!last.result)
     return {
       stage,
       last,
@@ -482,6 +546,8 @@ export function pipeline(s: Snapshot, args: Args) {
       missing,
       jobs,
       completed,
+      needsReview: false,
+      parentResults: [] as NonNullable<Assignment['parentResults']>,
       manual: undefined as ManualStage | undefined,
       basis: '',
       pending,
@@ -496,7 +562,20 @@ export function pipeline(s: Snapshot, args: Args) {
     const parents = rows.filter((x) => stage.deps.includes(x.stage.id))
     for (const parent of parents) visit(parent)
     row.waiting = parents.filter((x) => !x.completed || x.waiting.length).map((x) => x.stage.id)
-    if (stage.independent !== false) return
+    row.parentResults = parents
+      .map((x) => ({ stage: x.stage.id, result: x.manual?.id ?? x.last?.id ?? '' }))
+      .sort((a, b) => a.stage.localeCompare(b.stage))
+    if (stage.independent !== false) {
+      if (
+        row.completed &&
+        last &&
+        (parents.some((x) => x.needsReview) || outdated(last, t.inputs, materials, row.parentResults))
+      ) {
+        row.needsReview = true
+        row.completed = false
+      }
+      return
+    }
     const target = find(s.projects, m.targets[stage.id] || p.id, '目标仓库')
     const previous = m.manual?.filter((x) => x.stage === stage.id).at(-1)
     // 只对当前版本、会话、源码范围、输入版本和相同的前置结论生效。旧记录继续保留供回看。
@@ -512,7 +591,7 @@ export function pipeline(s: Snapshot, args: Args) {
       t.owner,
       t.members,
       t.work,
-      t.inputs,
+      evidenceInputs(t.inputs, refs, override || stage),
       m.provider,
       target.id,
       target.root,
@@ -526,13 +605,21 @@ export function pipeline(s: Snapshot, args: Args) {
     ])
     if (
       !pending &&
+      !last?.unverifiedSince &&
       (!last || last.receipt.state === 'done') &&
       !row.waiting.length &&
       !row.missing.length &&
-      previous?.basis === row.basis
+      previous &&
+      manualMatches(previous, row.basis, refs, override || stage)
     )
       row.manual = previous
     row.completed = !!row.manual
+    row.needsReview =
+      !row.completed &&
+      !!previous &&
+      !pending &&
+      !last?.unverifiedSince &&
+      (!last || last.receipt.state === 'done')
   }
   rows.forEach(visit)
   return rows

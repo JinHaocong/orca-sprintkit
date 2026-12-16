@@ -20,6 +20,7 @@ import { canonical } from './probe.ts'
 import { hold } from './handoff.ts'
 import { clean, short, fieldsText } from './words.ts'
 import { allLinks } from './links.ts'
+import { reopenAfterWork } from './delivery.ts'
 import { scopes } from './settings.ts'
 
 export function executionScope(t: Ticket) {
@@ -72,6 +73,7 @@ export function grant(s: Snapshot, id: string) {
     blocks: t.blocks,
     title: t.title,
     inputs: t.inputs,
+    confirmedContract: t.confirmedContract,
     actor: m.executor || (i.layered ? 'manager' : 'plugin'),
     stages: values.stages,
     workflow: values.workflow,
@@ -82,7 +84,8 @@ export function grant(s: Snapshot, id: string) {
   })
 }
 
-export const active = (job: Assignment) => !['done', 'failed'].includes(job.receipt.state)
+export const active = (job: Assignment) =>
+  !!job.unverifiedSince || !['done', 'failed'].includes(job.receipt.state)
 function overlap(a: string, b: string) {
   const x = resolve(a).toLowerCase(),
     y = resolve(b).toLowerCase()
@@ -108,7 +111,15 @@ async function checked(root: string, part: string) {
 }
 type GuardTarget = Pick<
   Assignment,
-  'project' | 'iteration' | 'ticket' | 'data' | 'environment' | 'stage' | 'versions' | 'root'
+  | 'project'
+  | 'iteration'
+  | 'ticket'
+  | 'data'
+  | 'environment'
+  | 'stage'
+  | 'versions'
+  | 'root'
+  | 'confirmedContract'
 >
 export function guard(s: Snapshot, next: GuardTarget) {
   const jobs = [...s.assignments.filter(active), ...s.pending.flatMap((row) => (row.job ? [row.job] : []))]
@@ -122,11 +133,17 @@ export function guard(s: Snapshot, next: GuardTarget) {
     ensure(!next.data || next.data !== job.data, '测试数据已占用')
     ensure(!next.environment || next.environment !== job.environment, '环境已占用')
     if (next.stage.write && job.stage.write) {
-      if (next.ticket === job.ticket)
+      if (next.ticket === job.ticket) {
+        const t = s.ledger.tickets.find((row) => row.id === next.ticket && row.iteration === next.iteration)
+        const confirmed = t?.confirmedContract
         ensure(
-          next.versions.contract && next.versions.contract === job.versions.contract,
-          '并行实现需要相同的已确认契约',
+          confirmed &&
+            confirmed === t.inputs.contract &&
+            next.iteration === job.iteration &&
+            [job, next].every((x) => x.versions.contract === confirmed && x.confirmedContract === confirmed),
+          '并行实现需要双方派工前已确认同一版契约。仅登记或已读链接不能确认，请先核实契约，或等待原阶段结束后串行执行。',
         )
+      }
       ensure(
         !next.stage.paths.some((x) =>
           job.stage.paths.some((y) => overlap(resolve(next.root, x), resolve(job.root, y))),
@@ -272,7 +289,22 @@ async function checkedStage(s: Snapshot, args: Args, manual: boolean) {
       )
     }
   }
-  return { p, i, t, m, values, stage, last, follow, target, provider, report, workflow, basis: entry.basis }
+  return {
+    p,
+    i,
+    t,
+    m,
+    values,
+    stage,
+    last,
+    follow,
+    target,
+    provider,
+    report,
+    workflow,
+    basis: entry.basis,
+    parentResults: entry.parentResults,
+  }
 }
 export async function manualStage(s: Snapshot, args: Args) {
   const { i, t, m, stage, target, basis } = await checkedStage(s, args, true)
@@ -283,6 +315,7 @@ export async function manualStage(s: Snapshot, args: Args) {
     root: target.root,
     stage,
     versions: t.inputs,
+    confirmedContract: t.confirmedContract,
     data: '',
     environment: '',
   })
@@ -297,14 +330,29 @@ export async function manualStage(s: Snapshot, args: Args) {
     basis,
   }
   ;(m.manual ??= []).push(record)
+  if (stage.write) reopenAfterWork(t, stage.label)
   return { stage, target, record }
 }
+/** 向原 Dispatch 发送后续说明没有模型参数。沿用上次的派工选择，未显式选择时不推断宿主实际模型。 */
+export function followChoice(last: Assignment) {
+  const { agent, model, effort } = last.selection ?? last.stage
+  return { agent, model, effort }
+}
+export function choiceHint(selected: NonNullable<Assignment['selection']>, reuse: boolean) {
+  const info =
+    '智能体 ' +
+    (selected.agent || '跟随宿主') +
+    '，模型 ' +
+    (selected.model || '跟随宿主') +
+    '，推理强度 ' +
+    (selected.effort || '默认')
+  return reuse
+    ? '接续沿用原会话，不切换模型。原派工设置为' + info + '。要应用新模型，请先关闭此阶段的会话复用再预览。'
+    : info
+}
 export async function prepare(s: Snapshot, args: Args, native: Native) {
-  const { p, i, t, m, values, stage, last, follow, target, provider, report, workflow } = await checkedStage(
-    s,
-    args,
-    false,
-  )
+  const { p, i, t, m, values, stage, last, follow, target, provider, report, workflow, parentResults } =
+    await checkedStage(s, args, false)
   const job: Assignment = {
     id: randomUUID(),
     ticket: t.id,
@@ -316,6 +364,8 @@ export async function prepare(s: Snapshot, args: Args, native: Native) {
     stage,
     config: values,
     versions: { ...t.inputs },
+    ...(t.confirmedContract ? { confirmedContract: t.confirmedContract } : {}),
+    parentResults,
     scope: t.scope,
     source: t.source,
     externalId: t.externalId,
@@ -329,7 +379,20 @@ export async function prepare(s: Snapshot, args: Args, native: Native) {
     at: new Date().toISOString(),
   }
   guard(s, job)
-  const selected = choice(await native.discover(i.selector, stage.agent), stage, workflow === 'Matt')
+  const retry = last?.receipt.state === 'failed'
+  const reuse = !!(follow && last && stage.reuse && !retry)
+  const selected =
+    reuse && last
+      ? followChoice(last)
+      : choice(await native.discover(i.selector, stage.agent), stage, workflow === 'Matt')
+  job.selection = selected
+  if (reuse) {
+    Object.assign(stage, selected)
+    job.config = {
+      ...values,
+      stages: (values.stages as Stage[]).map((x) => (x.id === stage.id ? { ...x, ...selected } : x)),
+    }
+  }
   const title = formatName(String(values['name.worker']), {
     version: i.version,
     title: shortTitle(t.title),
@@ -435,21 +498,21 @@ export async function prepare(s: Snapshot, args: Args, native: Native) {
     spec,
     keep: stage.keep,
   }
-  const retry = last?.receipt.state === 'failed'
-  const reuse = follow && last && stage.reuse && !retry
   if (retry) {
     ensure(
       last.root === target.root && last.manager === m.manager && last.workspace === i.workspace,
       '原派工目标已变更，不能重试',
     )
     ensure(
-      JSON.stringify(last.stage) === JSON.stringify(stage) &&
-        JSON.stringify(last.versions) === JSON.stringify(t.inputs),
+      JSON.stringify(last.selection ? { ...last.stage, ...last.selection } : last.stage) ===
+        JSON.stringify(last.selection ? { ...stage, ...selected } : stage) &&
+        JSON.stringify(last.versions) === JSON.stringify(t.inputs) &&
+        (!last.parentResults || hash(last.parentResults) === hash(parentResults)),
       '配置或输入已变化，请先核对原任务说明',
     )
     ensure(!args.note, '重试复用原 Task，不能附加不同的说明')
   }
-  if (reuse)
+  if (reuse && last)
     ensure(
       last.project === target.id &&
         last.root === target.root &&
@@ -460,11 +523,12 @@ export async function prepare(s: Snapshot, args: Args, native: Native) {
   return {
     job,
     start,
+    modelHint: choiceHint(selected, reuse),
     mode: retry ? '重试原任务' : reuse ? '接续原会话' : '新派发',
     run: async (onRun?: (run: string) => Promise<void>) =>
       retry
         ? native.retry(start, last.receipt)
-        : reuse
+        : reuse && last
           ? native.follow(start, last.receipt)
           : native.start(start, onRun),
   }
@@ -495,4 +559,6 @@ export function attach(s: Snapshot, job: Assignment, r: Receipt) {
   }
   if (r.run) m.run = r.run
   job.receipt = { ...r, state: r.run && r.task && r.dispatch ? r.state : 'unknown' }
+  if (job.stage.write && !s.assignments.some((row) => row.id === job.id))
+    reopenAfterWork(find(s.ledger.tickets, job.ticket, '派工所属需求'), job.stage.label)
 }

@@ -128,7 +128,7 @@ run(process.execPath, [
   'tests/roles.test.ts',
   ...readdirSync(join(root, 'tests'))
     .filter((x) =>
-      /^(?:center|access|theme|auto-board|manual-stage|management-frame|workbench|workflow-guard|mcp).*\.test\.ts$/.test(
+      /^(?:center|access|theme|auto-board|manual-stage|management-frame|workbench|workflow-guard|stage-validity|status|mcp).*\.test\.ts$/.test(
         x,
       ),
     )

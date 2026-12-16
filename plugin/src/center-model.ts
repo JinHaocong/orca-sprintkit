@@ -1,5 +1,6 @@
 import type { Args, Catalog } from './domain.ts'
 import type { Stage, Layer } from './settings.ts'
+import { applyLayer } from './settings.ts'
 import type { Command } from './state.ts'
 
 export const durations = {
@@ -62,11 +63,6 @@ export function scopeArgs(x: Scope): Args {
 export function patchLayer(layers: Layer[], fields: Args): Layer[] {
   const parent = layers.slice(0, -1)
   const last = layers.at(-1)!
-  const values = { ...last.values }
-  if ('stages' in fields) for (const key in values) if (key.startsWith('role.')) delete values[key]
-  for (const [k, v] of Object.entries(fields)) {
-    if (v === null) delete values[k]
-    else values[k] = v
-  }
+  const values = applyLayer(last.values, fields)
   return [...parent, { label: last.label, values }]
 }

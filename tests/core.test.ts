@@ -266,6 +266,28 @@ test('v1.2 至 v2.0 单模型、多阶段、失败回原实现、原验收复验
   assert.ok(calls.some((c) => c.includes('large') && c.includes('--keep-open')))
   assert.equal(loaded.assignments[0].stage.model, '')
 })
+test('派工 · 仅建 Run 未取得 Task 时保留占位，核实为空后沿用原 Run，不盲目重发', async (t) => {
+  const { ready, apply, native, core, calls } = await sample(t)
+  await ready()
+  const original = native.start.bind(native)
+  native.start = async () => ({ run: 'run1', task: '', dispatch: '', state: 'unknown', session: '' })
+  const args = { ticket: 'REQ-1', stage: 'analysis' }
+  const result = await apply('dispatch', args)
+  const pending = result.state.pending[0]
+  assert.equal(result.state.assignments.length, 0)
+  assert.equal(pending.job?.receipt.run, 'run1')
+  assert.equal(status(result.state, result.state.ledger.tickets[0]), '阻塞')
+  const recovery = { key: pending.key, verified: true, absent: true, reason: '已确认未派出' }
+  native.runTasks = async () => [{ runId: 'run1', id: 'other' }]
+  await assert.rejects(() => apply('recover', recovery), /已有任务/)
+  assert.equal((await core.repo.load()).pending.length, 1)
+  native.runTasks = async () => []
+  await apply('recover', recovery)
+  native.start = original
+  const launched = await apply('dispatch', args)
+  assert.equal(launched.state.assignments[0].receipt.run, 'run1')
+  assert.equal(calls.filter((c) => c[1] === 'run-create').length, 0)
+})
 test('v1.2 写冲突、相同环境限制和中断后未知回执', async (t) => {
   const { core, ready, apply, native } = await sample(t)
   await ready()

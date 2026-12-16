@@ -11,6 +11,7 @@ export interface FormContext {
   catalog: Catalog[]
   change: (fields: Args) => void
   restore: (keys: string[]) => void
+  inheritStage?: (id: string) => void
   discover: () => void
   preset: (name: string) => void
   removePreset?: (name: string) => void
@@ -296,7 +297,13 @@ function roles(ctx: FormContext, ui: UI) {
     const keys = stage ? stageKeys.map((k) => prefix + k) : [...botKeys]
     keys.push(...['agent', 'model', 'effort'].map((k) => prefix + k))
     detail.replaceChildren(
-      box('cf-between', title, restore(ctx, keys)),
+      box(
+        'cf-between',
+        title,
+        stage && ctx.inheritStage
+          ? action('恢复整阶段继承', () => ctx.inheritStage!(stage.id), 'cf-link')
+          : restore(ctx, keys),
+      ),
       note(
         stage
           ? '本阶段的新任务采用下列设置。运行中的任务保留原配置。'
@@ -642,7 +649,7 @@ function library(ctx: FormContext) {
   return box(
     'cf-stack',
     head('内置预设', tools),
-    note('预览后核对作用范围和变更，再确认应用。导入时只选择本机预设文件，无需复制配置文本。'),
+    note('导出时先检查敏感内容并预览处理结果。导入时选择本机预设文件，核对作用范围与变更后确认。'),
     cards(presets, true),
     head('我的预设', action('另存当前配置', ctx.saveAs)),
     Object.keys(ctx.saved).length

@@ -1,4 +1,4 @@
-import type { BoardView, Card, Target } from './board-model.ts'
+import type { BoardRequest, BoardView, Card, Target } from './board-model.ts'
 import {
   actions,
   board,
@@ -22,11 +22,20 @@ import {
   close,
 } from './board-frame.ts'
 import { scopes } from './settings.ts'
+import { acceptancePercent } from './activity.ts'
+
+/** 空文档跟随工作台选择。只有通过指纹加载过的文件才固定到原迭代。 */
+export function boardRead(source: string, pinned?: Target): BoardRequest {
+  return source.trim() && pinned ? { op: 'view', target: pinned } : { op: 'view', document: source }
+}
+export const changedBoardTarget = (old: Target, next: Target) =>
+  old.project !== next.project || old.iteration !== next.iteration
 
 export function mountBoard(container: HTMLElement, navigate: (name: string) => void) {
   const root = mount('workspace', container)
   const css = document.getElementById('sk-board-css') as HTMLStyleElement
-  let visible = false
+  let visible = false,
+    ready = false
   css.media = 'not all'
   const labels = ['未开始', '进行中', '已阻塞', '已验收']
   const lanes = ['未开始', '进行中', '阻塞', '已验收']
@@ -95,13 +104,14 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
   }
   function metrics(v: BoardView) {
     const count = v.tickets.length
-    const percent = count ? Math.round((100 * v.accepted) / count) : 0
+    const percent = Number(acceptancePercent(v.accepted, count).toFixed(1))
     // 大迭代按比例合并分段，避免间隙把进度条撑出列宽。
     const parts = Math.min(40, count)
-    const bars = Array.from(
-      { length: parts },
-      (_, i) => `<b class="${i < Math.round((v.accepted * parts) / count) ? 'done' : ''}"></b>`,
-    ).join('')
+    const filled =
+      v.accepted === count ? parts : Math.min(parts - 1, Math.round((v.accepted * parts) / count))
+    const bars = Array.from({ length: parts }, (_, i) => `<b class="${i < filled ? 'done' : ''}"></b>`).join(
+      '',
+    )
     return `<div class="metrics"><div class="spacer"><div class="bartext"><strong>验收进度</strong><span>已验收 ${v.accepted} / ${count} 项需求</span>${space}<b>${percent}%</b></div><div class="bars">${bars}</div></div>
  <div class="vertical"></div><div class="metric">${icon(60209, 21)}<div><div class="num">${v.workers}</div><div class="legend">运行中的 Worker</div></div></div>
  <div class="vertical"></div><div class="metric last">${icon(60012, 20)}<div><div class="num">${v.blocked}</div><div class="legend">阻塞需求</div></div></div></div>`
@@ -156,11 +166,39 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
   }
   async function refresh() {
     const epoch = ++generation
-    const next = await board(pinned ? { op: 'view', target: pinned } : { op: 'view', document: source })
+    const next = await board(boardRead(source, pinned))
     if (epoch !== generation) return
-    if (next.iteration) pinned = target(next)
+    if (source.trim() && next.iteration) pinned = target(next)
+    if (
+      view &&
+      (changedBoardTarget(view, next) || (!next.iteration && view.currentProject !== next.currentProject))
+    ) {
+      scope = owner = lane = search = ''
+      // 保留原表单的输入与旧修订，关闭无输入的旧菜单，防止选择旧链接或筛选项。
+      if (!container.querySelector('dialog[open] form')) close()
+    } else if (
+      view &&
+      view.revision !== next.revision &&
+      container.querySelector('dialog[open] [data-action="resource"]')
+    ) {
+      close()
+      notice('分工资料可能已更新，请重新打开任务分工。')
+    }
+    ready = true
     view = next
     render()
+  }
+  async function focusBoard() {
+    if (!visible || !ready || !view?.iteration || container.querySelector('dialog[open]')) return
+    const epoch = generation
+    const result = await orca.plugin.request('board', {
+      op: 'focus',
+      target: target(view),
+      revision: view.revision,
+    })
+    if (!visible || epoch !== generation) return
+    if (result.error) throw Error(result.error)
+    if (result.revision !== view.revision) await refresh()
   }
   function reset() {
     scope = owner = lane = search = ''
@@ -304,9 +342,12 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
       case 'assignment':
         await assignment(v)
         return
-      case 'resource':
-        await link(v.assignments.find((l) => l.id === value)!.url)
+      case 'resource': {
+        const item = v.assignments.find((l) => l.id === value)
+        if (!item) throw Error('分工链接已变化，请重新打开任务分工。')
+        await link(item.url)
         return
+      }
       case 'pending':
         popup(
           '待我确认',
@@ -341,6 +382,8 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
   })
   async function start(doc: { value: string; onReplace: (cb: (s: string) => void) => void }) {
     async function load(text: string) {
+      generation++
+      ready = false
       pinned = undefined
       source = text
       search = scope = owner = lane = ''
@@ -350,28 +393,20 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
     }
     doc.onReplace((value) => void load(value).catch(fail))
     orca.plugin.on('changed', ({ revision }) => {
-      if (visible && (pinned || !view?.iteration) && (!view || revision > view.revision))
-        void refresh().catch(fail)
+      if (visible && (!ready || revision > view.revision)) void refresh().catch(fail)
     })
     orca.plugin.on('selection', (e) => {
-      if (visible && pinned?.iteration === e.iteration && pinned.project === e.project)
-        void refresh().catch(fail)
+      if (visible && ready && !changedBoardTarget(view, e)) void refresh().catch(fail)
     })
     window.addEventListener('focus', () => {
-      if (!visible || !view || !pinned || container.querySelector('dialog[open]')) return
-      void orca.plugin
-        .request('board', { op: 'focus', target: pinned })
-        .then((r) => {
-          if (r.error) throw Error(r.error)
-          if (r.revision !== view.revision) return refresh()
-        })
-        .catch(fail)
+      void focusBoard().catch(fail)
     })
     source = doc.value
   }
   return {
     start,
-    current: () => view,
+    current: () => (ready ? view : undefined),
+    fixed: () => !!source.trim(),
     hide() {
       visible = false
       css.media = 'not all'
@@ -384,7 +419,7 @@ export function mountBoard(container: HTMLElement, navigate: (name: string) => v
       if (!source.trim()) pinned = undefined
       try {
         await refresh()
-        if (visible && pinned) await orca.plugin.request('board', { op: 'focus', target: pinned })
+        await focusBoard()
       } catch (err) {
         if (visible) fail(err)
       }

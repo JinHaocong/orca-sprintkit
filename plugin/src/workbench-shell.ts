@@ -100,7 +100,7 @@ export async function boot(initial: '看板' | '配置中心') {
   async function route(name: string, internal = false) {
     if (navigating || !pages.includes(name as Page)) return
     const to = name as Page
-    if (current === to) {
+    if (current === to && !(to === '管理与验收' && management.advanced() && !internal)) {
       highlight()
       return
     }
@@ -126,12 +126,16 @@ export async function boot(initial: '看板' | '配置中心') {
       )
         return
       const v = current === '看板' ? desk.current() : undefined
-      if (to === '管理与验收' && v?.iteration && v.current !== v.iteration) {
+      if (managed && v?.iteration && v.current !== v.iteration) {
+        if (!desk.fixed()) {
+          await desk.show()
+          throw Error('当前迭代已变化，看板已刷新。请核对新版本后重试。')
+        }
         const args = { project: v.project, iteration: v.iteration }
         const command = { op: 'select', revision: v.revision, args }
         const plan = await orca.plugin.request('management', command)
         if (plan.error || !plan.confirm) throw Error(plan.error || '请核对当前迭代')
-        if (!(await prompt('看板与当前管理版本不同。' + plan.preview, '切换并继续'))) return
+        if (!(await prompt('固定看板与当前管理版本不同。' + plan.preview, '切换并继续'))) return
         const saved = await orca.plugin.request('management', { ...command, confirm: plan.confirm })
         if (saved.error) throw Error(saved.error)
       }

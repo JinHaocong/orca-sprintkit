@@ -23,6 +23,10 @@ export interface Evidence {
   review: boolean
 }
 export interface Ticket {
+  /** 对应当前已明确确认的版本或链接修订。 */
+  confirmedContract?: string
+  /** 通过验收后新增、影响尚未判定的业务资料。 */
+  pendingMaterials?: string[]
   removedLinks?: string[]
   links?: ReferenceLink[]
   members?: string[]

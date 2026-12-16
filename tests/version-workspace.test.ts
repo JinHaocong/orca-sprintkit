@@ -363,7 +363,7 @@ test('RC3 已有聚合项目和旧版本，真实分工归组，按 ID 六阶段
     const { state } = await x.apply('dispatch', {
       ticket,
       stage,
-      ...(route ? { route, criterion: 'A01', follow: true } : {}),
+      ...(route === 'refresh' ? { follow: true } : route ? { route, criterion: 'A01', follow: true } : {}),
     })
     const job = state.assignments.at(-1)!
     assert.equal(job.workspace, i.workspace)
@@ -392,6 +392,8 @@ test('RC3 已有聚合项目和旧版本，真实分工归组，按 ID 六阶段
   await finish('frontend', 'implement')
   await assert.rejects(() => finish('verify', 'verify'), /基线/)
   await x.apply('link', { ticket, key: 'code', value: '2' })
+  await assert.rejects(() => finish('verify', 'verify'), /joint/)
+  await finish('joint', 'refresh')
   await finish('verify', 'verify')
   await x.apply('accept', {
     ...evidence,
@@ -402,18 +404,18 @@ test('RC3 已有聚合项目和旧版本，真实分工归组，按 ID 六阶段
   })
   assert.deepEqual(
     x.calls('orchestration send').map((c) => flag(c, '--to')),
-    ['dispatch:dispatch-4', 'dispatch:dispatch-6'],
+    ['dispatch:dispatch-4', 'dispatch:dispatch-5', 'dispatch:dispatch-6'],
   )
   assert.equal(x.calls('orchestration run-create').length, 1)
   assert.ok(x.calls('orchestration worker-start').every((c) => flag(c, '--worktree') === i.selector))
   x.restart()
   const after = (await x.initialize({ tasks, links })).state
-  assert.equal(after.assignments.length, 8)
+  assert.equal(after.assignments.length, 9)
   assert.equal(status(after, after.ledger.tickets[0]), '已验收')
   assert.equal(x.chats.length, 3)
   x.rows[1].path = x.home
   await assert.rejects(() => x.apply('dispatch', { ticket, stage: 'analysis', follow: true }))
-  assert.equal(x.calls('orchestration send').length, 2)
+  assert.equal(x.calls('orchestration send').length, 3)
 })
 
 test('RC3 同名不接管，旧版本显式绑定，禁止替换、改名、跨项目与跨版本选错', async (t) => {

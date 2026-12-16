@@ -114,6 +114,34 @@ test('工作台管理页来自原 TSX，保留进度、项目、迭代、授权�
   assert.deepEqual(x.external, [])
   assert.equal(x.commands.length, 0)
 })
+test('管理与验收 · 默认依赖不能替旧基线背书，确认前后都明确告知只归档', async () => {
+  const x = rig()
+  const s = await x.core.repo.load()
+  const row = s.ledger.tickets[0]
+  row.inputs.code = 'B2'
+  row.criteria[0].baseline = 'B2'
+  row.criteria[0].versions = { code: 'B2' }
+  row.criteria[0].result = '失败'
+  row.blocks['验收项 A01'] = 1
+  await x.core.repo.save(s, 'block', row.id, '测试失败')
+  x.host.set(x.ui.snapshot, s)
+  x.host.set(x.ui.ticket, row.id)
+  for (const [key, value] of Object.entries({
+    验收编号: 'A01',
+    预期结果: '预期',
+    实际与复现步骤: '旧结果',
+    证据位置: 'B1 记录',
+    代码基线: 'B1',
+    验证环境: 'UAT',
+  }))
+    x.find('Input', key).onChange!(value)
+  x.find('Select', '产品结论').onChange!('已验收')
+  await x.press('保存验收证据')
+  assert.match(x.host.read(x.ui.preview)?.text || '', /仅保存为历史证据/)
+  await x.press('确认应用')
+  assert.match(x.all().map(caption).join(' '), /仅归档/)
+  assert.equal((await x.core.repo.load()).ledger.tickets[0].criteria[0].result, '失败')
+})
 test('管理页仅在操作后提交 Core，取消不写入，其他入口修订会使旧确认失效', async () => {
   const x = rig()
   const ref = x.find('Tree').items!.find((item) => item.key === 'REQ-2')!.children![0]
@@ -185,4 +213,106 @@ test('右侧只显示所选需求的验收表单，不能从此入口切换项�
     false,
   )
   x.find('Text', '需求或当前迭代已变化，请返回后重新选择。')
+})
+test('并发切换项目或迭代后，重新读取前保留原草稿，明确放弃后不串到新版本', async () => {
+  for (const project of ['sample', 'service']) {
+    const x = rig()
+    x.ui.jump('迭代管理')
+    const field = () => x.find('Input', 'Galaxia 个人任务链接（可选）')
+    const url = 'https://example.invalid/old-project'
+    field().onChange!(url)
+    x.host.set(x.ui.results, { inventory: { workspaces: [] }, readWorker: 'old' })
+    const next = await x.core.repo.load()
+    next.iterations.push({ ...next.iterations[0], id: 'r13', version: 'R13', project })
+    next.selected = project
+    next.current = 'r13'
+    await x.core.repo.save(next, 'select', 'r13', '切换')
+    await x.ui.request('read')
+    assert.equal(x.host.read(x.ui.snapshot).current, 'r12')
+    assert.equal(field().value, url)
+    assert.deepEqual(x.host.read(x.ui.results), {})
+    assert.equal(x.host.read(x.ui.preview), null)
+    await x.press('重新读取')
+    await x.press('继续编辑')
+    assert.equal(field().value, url)
+    await x.find('IconButton', '刷新数据').onPress!()
+    await x.press('放弃并继续')
+    assert.equal(x.host.read(x.ui.snapshot).current, 'r13')
+    assert.equal(field().value, '')
+    await x.press('预览初始化与交接')
+    assert.equal(x.commands.at(-1)?.args?.version, 'R13')
+    assert.equal(x.commands.at(-1)?.args?.project, project)
+    assert.equal(x.commands.at(-1)?.args?.links, undefined)
+    assert.equal((await x.core.repo.load()).revision, 1)
+  }
+})
+test('原需求未提交证据、旧查询结果和预览不会带入同迭代其他需求', async () => {
+  const x = rig()
+  const selectTicket = (key: string) => x.find('Tree').onSelect!({ key })
+  selectTicket('REQ-2')
+  const evidence = () => x.find('Input', '证据位置')
+  evidence().onChange!('仅属于原需求的证据')
+  x.host.set(x.ui.results, { readWorker: '旧回执' })
+  await x.press('概览')
+  await x.press('继续编辑')
+  assert.equal(evidence().value, '仅属于原需求的证据')
+  await x.press('概览')
+  await x.press('放弃并继续')
+  selectTicket('REQ-3')
+  assert.equal(x.host.read(x.ui.ticket), 'REQ-3')
+  assert.equal(evidence().value, '')
+  assert.deepEqual(x.host.read(x.ui.results), {})
+  assert.equal(x.host.read(x.ui.preview), null)
+  assert.equal(x.commands.length, 0)
+})
+test('直接改版本号时分工、资料、工作区与角色复用草稿按版本隔离，改回可续填', async () => {
+  const x = rig()
+  x.ui.jump('迭代管理')
+  const version = () => x.find('Input', '版本号')
+  const link = () => x.find('Input', 'Galaxia 个人任务链接（可选）')
+  const source = () => x.find('Select', '任务数据')
+  const mode = () => x.find('Select', '工作区与交接')
+  const url = 'https://example.invalid/old'
+  const tasks = '00033 | 演练 | 甲 | frontend'
+  link().onChange!(url)
+  source().onChange!('text')
+  x.find('Textarea', '每行一条任务').onChange!(tasks)
+  mode().onChange!('existing')
+  x.find('Input', '原会话 ID').onChange!('old-manager')
+  x.host.set(x.ui.results, { versions: [] })
+  version().onChange!('0009007199254740993')
+  assert.equal(link().value, '')
+  assert.equal(source().value, 'links')
+  assert.equal(mode().value, 'record')
+  assert.deepEqual(x.host.read(x.ui.results), {})
+  await x.press('预览初始化与交接')
+  assert.deepEqual(x.commands.at(-1)?.args, {
+    project: 'sample',
+    version: '0009007199254740993',
+    mode: 'record',
+  })
+  await x.press('取消')
+  version().onChange!('R12')
+  assert.equal(link().value, url)
+  assert.equal(source().value, 'text')
+  assert.equal(x.find('Textarea', '每行一条任务').value, tasks)
+  assert.equal(x.find('Input', '原会话 ID').value, 'old-manager')
+  assert.equal(x.host.read(x.ui.preview), null)
+})
+test('项目和迭代列表的切换先核对草稿，再单独预览选择命令', async () => {
+  const x = rig()
+  x.ui.jump('项目管理')
+  x.find('Input', '项目名').onChange!('未保存编辑')
+  x.find('ListItem', '订单服务').onPress!()
+  assert.equal(x.commands.length, 0)
+  await x.press('继续编辑')
+  assert.equal(x.find('Input', '项目名').value, '未保存编辑')
+  x.find('ListItem', '订单服务').onPress!()
+  await x.press('放弃并继续')
+  assert.equal(x.commands.length, 1)
+  assert.equal(x.commands.at(-1)?.op, 'select')
+  assert.equal((await x.core.repo.load()).selected, 'sample')
+  await x.press('确认应用')
+  assert.equal((await x.core.repo.load()).selected, 'service')
+  assert.equal(x.find('Input', '项目名').value, '订单服务')
 })

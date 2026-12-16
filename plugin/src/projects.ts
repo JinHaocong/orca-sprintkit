@@ -4,10 +4,21 @@ import { basename, dirname, isAbsolute, join, resolve, relative, sep } from 'nod
 import { randomUUID } from 'node:crypto'
 import type { Args, RecordMap } from './domain.ts'
 import type { Snapshot, Project } from './state.ts'
-import { context, find, targetSettings } from './state.ts'
-import { ensure, MissingStage, plan, plain, presets, safe, str, validate, type Stage } from './settings.ts'
+import { context, find } from './state.ts'
+import {
+  applyLayer,
+  clearStageFields,
+  ensure,
+  plain,
+  presets,
+  safe,
+  stageLabels,
+  str,
+  validate,
+  type Stage,
+} from './settings.ts'
 import { detect, scan } from './probe.ts'
-import { hash } from './store.ts'
+import { hash, checkConfiguration } from './store.ts'
 export interface Workspace {
   id: string
   name: string
@@ -215,16 +226,71 @@ export function getPreset(s: Snapshot, name: unknown) {
   ensure(Object.hasOwn(presets, key) || Object.hasOwn(s.saved, key), '未知预设')
   return structuredClone(presets[key] || s.saved[key])
 }
-export function portable(fields: Args) {
-  validate(fields)
-  const data = JSON.stringify(fields)
-  ensure(
-    !/(?:https?:|file:|[A-Z]:\\\\|\/(?:Users|home|private|var|tmp|opt|root)\/|orca_session_id:|(?:token|password|secret|api[_-]?key)\s*[=:]|[\w.-]+@[\w.-]+\.[a-z]{2,})/i.test(
-      data,
-    ),
-    '预设含本机路径、链接、账号或疑似凭证，请移除后重试',
+// 检查原始字段，而非 JSON 转义后的字节。仅返回固定字段名称，不把命中的值写入提示或日志。
+const privateText = [
+  /(?:https?:|file:|[a-z][\w+.-]*:\/\/|orca_session_id:|[\w.-]+@[\w.-]+\.[a-z]{2,})/i,
+  /(?:[a-z]:[\\/]|\\\\|~[\w.-]*\/|(?:^|[^\p{L}\p{N}_.-])\/[^\s/]|\/\/[\w.-]+\/|(?:\$HOME|\$\{HOME\}|%USERPROFILE%)[\\/])/iu,
+  /(?:^|[^a-z0-9_.-])\/(?:users|volumes|home|private|var|tmp|opt|root|run|sys|srv|mnt|etc|usr|media)\//i,
+  /(?:token|password|secret|api[_-]?key|authorization|credential|account|username|账号|密码|密钥|用户名|令牌)\s*[=:]|bearer\s+\S+|-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
+  /(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-|AKIA|AIza)[\w-]{12,}|eyJ[\w-]+\.[\w-]+\.[\w-]+|(?:run|ctx|task)_[a-f\d]{12,}/i,
+  /\b[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\b/i,
+]
+function privateValue(value: unknown): boolean {
+  if (typeof value === 'string') {
+    const text = value.normalize('NFKC')
+    return privateText.some((pattern) => pattern.test(text))
+  }
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    Object.entries(value).some(([key, v]) => privateValue(key) || privateValue(v))
   )
-  return { schema: 2, fields, checksum: hash(fields) }
+}
+export function portable(fields: Args, sanitize = false) {
+  validate(fields)
+  const clean = structuredClone(fields)
+  const omitted = new Set<string>()
+  for (const [key, value] of Object.entries(clean)) {
+    if (!privateValue(key) && !privateValue(value)) continue
+    ensure(sanitize, '预设含本机路径、链接、账号或疑似凭证，请移除后重试')
+    if (key === 'stages') {
+      // 替换含私密信息的说明文字时保留节点和依赖，要求使用者在启动前重新核对。
+      for (const [index, row] of (value as Stage[]).entries()) {
+        for (const field of ['label', 'prompt', 'output', 'start', 'complete'] as const) {
+          if (!privateValue(row[field])) continue
+          row[field] = field === 'label' ? '待核对阶段 ' + (index + 1) : '分享时已移除，请重新填写'
+          row.auto = false
+          row.start = '需手动确认'
+          omitted.add('阶段 ' + (index + 1) + ' · ' + stageLabels[field] + '（已改为手动确认）')
+        }
+      }
+      if (!privateValue(value)) continue
+      // 不猜测技能、模型、路径或依赖的安全替代值。保留导入目标自身的流程。
+      clearStageFields(clean)
+      delete clean.workflow
+      omitted.add('完整阶段列表及工作流')
+    } else if (key.startsWith('role.')) {
+      clearStageFields(clean)
+      delete clean.stages
+      delete clean.workflow
+      omitted.add('完整阶段列表及工作流')
+    } else {
+      omitted.add(key)
+      if (key === 'bot.model' || key === 'bot.agent') {
+        delete clean['bot.model']
+        delete clean['bot.effort']
+      }
+    }
+    delete clean[key]
+  }
+  ensure(Object.keys(clean).length > 0 && !privateValue(clean), '没有可安全分享的配置，请先移除私人信息')
+  validate(clean)
+  return {
+    schema: 2,
+    fields: clean,
+    checksum: hash(clean),
+    ...(omitted.size ? { omitted: [...omitted] } : {}),
+  }
 }
 export function imported(data: unknown) {
   plain(data)
@@ -234,61 +300,6 @@ export function imported(data: unknown) {
   ensure(data.schema === 1 || (data.schema === 2 && data.checksum === hash(fields)), '预设版本或校验值错误')
   return portable(fields).fields
 }
-/** 配置变更可能让下级某项覆盖找不到原阶段，指出要切换的范围。 */
-function checkScope(s: Snapshot, args: Args, scope: string, running?: { id: string; reason: string }) {
-  try {
-    return context(s, args)
-  } catch (error) {
-    if (!(error instanceof MissingStage)) throw error
-    if (running?.id === error.id) throw Error(running.reason)
-    throw Error(
-      scope + ' 仍单独配置了阶段「' + short(error.id) + '」。请先在该范围选中此阶段，点「恢复继承」并保存。',
-    )
-  }
-}
-
-/** 只保护原来仍可见的派工。按稳定阶段 ID 和需求实际继承链比较，旧版本的缺项不阻断其他修改。 */
-function protectWorkflows(before: Snapshot, after: Snapshot, layer: Args) {
-  const jobs = before.assignments.filter(
-    (j) => j.receipt.state === 'running' || j.receipt.state === 'unknown',
-  )
-  for (const item of before.pending) if (item.job) jobs.push(item.job)
-  for (const job of jobs) {
-    if (!before.ledger.tickets.some((row) => row.id === job.ticket && row.iteration === job.iteration))
-      continue
-    const { p, i, t, values } = context(before, { ticket: job.ticket })
-    if (!p || !i || !t) continue
-    const m = before.management[t.id]
-    const child = before.projects.find((row) => row.id === job.project && row !== p)
-    if (![before.personal, p.config, i.config, m.config, child?.config].includes(layer)) continue
-    const message =
-      '阶段「' +
-      short(job.stage.label) +
-      '」仍在执行或待核对，请先核对「' +
-      short(t.title) +
-      '」的派工回执再修改流程'
-    const updated = checkScope(after, { ticket: t.id }, '需求「' + short(t.title) + '」', {
-      id: job.stage.id,
-      reason: message,
-    })
-    const visible = (fields: Args) =>
-      plan(fields.stages as Stage[], t.scope).some((row) => row.id === job.stage.id)
-    ensure(!visible(values) || visible(updated.values), message)
-    // 派往子仓的 Worker 还要保留实际目标仓库上的角色。调度时由主流程裁剪范围。
-    if (child) {
-      const enabled = (fields: Args) =>
-        (fields.stages as Stage[]).some((row) => row.id === job.stage.id && row.enabled)
-      if (enabled(targetSettings(before, p, i, m, child))) {
-        const target = find(after.projects, child.id, '派工目标仓库')
-        ensure(
-          enabled(targetSettings(after, updated.p!, updated.i!, after.management[t.id], target)),
-          message,
-        )
-      }
-    }
-  }
-}
-
 export function configure(s: Snapshot, a: Args) {
   const { p, i, t } = context(s, a)
   const level = a.level ?? 'project'
@@ -303,9 +314,9 @@ export function configure(s: Snapshot, a: Args) {
             ? p?.config
             : null
   ensure(original, '请先选择对应的应用范围')
-  const target = { ...original }
-  const fields = a.preset ? getPreset(s, a.preset) : a.bundle ? imported(a.bundle) : a.fields
-  plain(fields)
+  const incoming = a.preset ? getPreset(s, a.preset) : a.bundle ? imported(a.bundle) : a.fields
+  plain(incoming)
+  const fields = { ...incoming }
   ensure(Object.keys(fields).length, '没有需要保存的配置变化')
   if (level === 'ticket') {
     for (const key of ['roleDuration', 'autoBoard', 'taskSource']) {
@@ -314,12 +325,20 @@ export function configure(s: Snapshot, a: Args) {
     }
     ensure(Object.keys(fields).length, '预设不含可用于单个需求的字段')
   }
-  if (Object.hasOwn(fields, 'stages'))
-    for (const key of Object.keys(target)) if (key.startsWith('role.')) delete target[key]
-  for (const [key, value] of Object.entries(fields)) {
-    if (value === null) delete target[key]
-    else target[key] = value
+  // 兼容旧排序入口的全量数组输入。只改变顺序时存 ID，不冻结整份流程和上级模型。
+  if (a.fields && !a.once && Array.isArray(fields.stages) && Object.keys(fields).length === 1) {
+    const current = context(s, level === 'personal' ? { personalOnly: true } : a).values.stages as Stage[]
+    const rows = fields.stages as Stage[]
+    if (
+      current.length === rows.length &&
+      rows.some((x, n) => x?.id !== current[n].id) &&
+      rows.every((x) => x?.id && JSON.stringify(current.find((y) => y.id === x.id)) === JSON.stringify(x))
+    ) {
+      fields.stageOrder = rows.map((x) => x.id)
+      delete fields.stages
+    }
   }
+  const target = applyLayer(original, fields)
   validate(target)
   // 只复制本次编辑的配置层。预览或校验失败时，不改动原层和派工快照。
   const next = { ...s }
@@ -329,20 +348,30 @@ export function configure(s: Snapshot, a: Args) {
   else if (level === 'iteration')
     next.iterations = s.iterations.map((row) => (row === i ? { ...row, config: target } : row))
   else next.management = { ...s.management, [t!.id]: { ...s.management[t!.id], config: target } }
-  if (Object.keys(fields).some((k) => k === 'stages' || /^role\.[\w-]+\.(enabled|side)$/.test(k)))
-    protectWorkflows(s, next, original)
-  for (const project of next.projects)
-    checkScope(next, { project: project.id }, '项目「' + short(project.name) + '」')
-  for (const iteration of next.iterations)
-    checkScope(next, { iteration: iteration.id }, '迭代「' + short(iteration.version) + '」')
-  for (const ticket of next.ledger.tickets)
-    checkScope(next, { ticket: ticket.id }, '需求「' + short(ticket.title) + '」')
-  context(next, a)
+  const structural = Object.keys(fields).some(
+    (k) => k === 'stages' || k === 'inheritedStages' || /^role\.[\w-]+\.(enabled|side)$/.test(k),
+  )
+  checkConfiguration(structural ? s : undefined, next, original)
+  const labels = context(next, level === 'personal' ? { ...a, personalOnly: true } : a).values
+    .stages as Stage[]
   if (level === 'personal') s.personal = target
   else if (level === 'project') p!.config = target
   else if (level === 'iteration') i!.config = target
   else s.management[t!.id].config = target
   const count = s.assignments.filter((x) => x.receipt.state === 'running').length
+  // 将内部排序与继承标记转换为用户正在编辑的阶段名称，避免显示整排 role.* 空值。
+  const preview = { ...fields }
+  if (Array.isArray(fields.stageOrder)) {
+    delete preview.stageOrder
+    preview['阶段顺序'] = labels.map((row) => short(row.label))
+  }
+  if (Array.isArray(fields.inheritedStages)) {
+    delete preview.inheritedStages
+    const inherited = new Set(fields.inheritedStages)
+    preview['跟随上级的阶段'] = labels.filter((row) => inherited.has(row.id)).map((row) => short(row.label))
+    for (const k in preview)
+      if (k.startsWith('role.') && inherited.has(k.split('.')[1]) && preview[k] === null) delete preview[k]
+  }
   return (
     '修改' +
     ({ personal: '个人偏好', project: p?.name, iteration: i?.version, ticket: t?.title } as RecordMap)[
@@ -351,6 +380,6 @@ export function configure(s: Snapshot, a: Args) {
     '及下级未覆盖字段。' +
     count +
     ' 个运行中阶段沿用快照。' +
-    settingsText(fields)
+    settingsText(preview)
   )
 }

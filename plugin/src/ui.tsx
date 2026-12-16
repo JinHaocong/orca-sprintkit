@@ -28,8 +28,56 @@ export const ticket = atom(''),
   loading = atom(false)
 export const preview = atom<{ command: Command; text: string } | null>(null),
   results = atom<Args>({})
+export const leaving = atom<null | { next: () => unknown }>(null)
+const views = new Set([
+  'manualOpen',
+  'importOpen',
+  'botOpen',
+  'showPath',
+  'page',
+  'stage',
+  'template',
+  'openResult',
+])
+export function edited() {
+  return !!read(preview) || !!read(leaving) || Object.keys(read(draft)).some((key) => !views.has(key))
+}
+export function clearForm() {
+  set(draft, {})
+  set(results, {})
+  set(preview, null)
+  set(leaving, null)
+  set(error, '')
+  set(message, '')
+}
+/** 先让用户核对未保存内容，再改变项目、版本或需求。该确认不代替 Core 的写入确认。 */
+export function guardNavigation<T>(next: () => T): T | undefined {
+  if (read(loading) || read(leaving)) return
+  if (!edited()) return next()
+  set(leaving, { next })
+}
+export function finishNavigation(discard: boolean) {
+  const planned = read(leaving)
+  set(leaving, null)
+  if (!discard || !planned) return
+  clearForm()
+  return planned.next()
+}
+export function refreshForm() {
+  return guardNavigation(() => {
+    clearForm()
+    return request('read')
+  })
+}
+export function openTicket(id: string) {
+  return guardNavigation(() => {
+    clearForm()
+    set(ticket, id)
+  })
+}
 export const value = (k: string, initial = '') => read(draft)[k] ?? initial
 export function put(k: string, v: string) {
+  if (k === 'version' || k === 'level') set(results, {})
   update(draft, (d) => (k === 'level' ? { level: v } : { ...d, [k]: v }))
   set(preview, null)
 }
@@ -86,21 +134,43 @@ export function here() {
 }
 export function navigate(name: string) {
   set(tab, name)
-  set(draft, {})
-  set(results, {})
-  set(preview, null)
-  set(error, '')
-  set(message, '')
+  clearForm()
 }
 export async function request(op: string, args: Args = {}, pending?: Command) {
-  const command = pending ?? { op, args, revision: read(snapshot).revision }
+  const original = read(snapshot)
+  const page = read(tab),
+    selectedTicket = read(ticket)
+  const command = pending ?? { op, args, revision: original.revision }
   set(loading, true)
   set(error, '')
   set(message, '')
   try {
     const answer = await plugin.request('sprintkit', command, { timeoutMs: 120000 })
-    const old = read(snapshot)
-    set(snapshot, answer.state)
+    if (
+      page !== read(tab) ||
+      selectedTicket !== read(ticket) ||
+      answer.state.revision < read(snapshot).revision
+    )
+      return
+    const next = answer.state
+    const changed =
+      original.selected !== next.selected ||
+      original.current !== next.current ||
+      (!!selectedTicket &&
+        !next.ledger.tickets.some((t) => t.id === selectedTicket && t.iteration === next.current))
+    if (changed) {
+      const keepInput = edited() && (!pending || !!answer.error)
+      set(results, {})
+      set(preview, null)
+      if (keepInput) {
+        // 切换快照之前保留旧表单及原修订，防止把 A 的资料拼入 B 的请求。
+        set(error, '项目、迭代或需求已变化。当前仍保留原范围的输入，请留存后重新读取。')
+        return
+      }
+      clearForm()
+      if (!read(ticketOnly) && original.selected) set(ticket, '')
+    }
+    set(snapshot, next)
     if (answer.error) {
       set(preview, null)
       set(error, answer.error)
@@ -114,13 +184,13 @@ export async function request(op: string, args: Args = {}, pending?: Command) {
       return
     }
     set(preview, null)
-    if (answer.data !== undefined) update(results, (r) => ({ ...r, [op]: answer.data }))
+    if (!changed && answer.data !== undefined) update(results, (r) => ({ ...r, [op]: answer.data }))
+    if (op === 'accept' && (answer.data as Args | undefined)?.stale === true) {
+      set(message, '旧证据仅归档，当前结论、阻塞和返工记录不变。请核对基线与资料修订。')
+      return
+    }
     if (pending) {
       set(draft, {})
-      if (old.selected !== answer.state.selected || old.current !== answer.state.current) {
-        set(ticket, '')
-        set(results, {})
-      }
       if (op === 'iteration' || op === 'initialize') set(tab, '迭代管理')
       if (op === 'import' || op === 'file') set(tab, '工作台')
       set(message, typeof answer.data === 'string' ? answer.data : '已保存')
@@ -134,9 +204,9 @@ export async function request(op: string, args: Args = {}, pending?: Command) {
 export function setup(ctx: PanelContext) {
   ctx.subscriptions.push(
     plugin.on('changed', ({ revision }) => {
-      if (revision !== read(snapshot).revision && !read(loading)) {
-        const modified = Object.keys(read(draft)).length > 0
-        if (modified) {
+      if (revision > read(snapshot).revision && !read(loading)) {
+        if (edited()) {
+          set(results, {})
           set(error, '其他入口已更新。请刷新后对照修改。')
           set(preview, null)
         } else void request('read')

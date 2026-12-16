@@ -9,7 +9,7 @@ import { continueRole } from './initialize.ts'
 import { short, clean } from './words.ts'
 import { resolveWorkspace, type Environment } from './versions.ts'
 import { selector } from './projects.ts'
-import { status, nextStep } from './activity.ts'
+import { stageStatus, ticketProgress } from './activity.ts'
 import { finishPermit, hasAccess, type RoleTarget } from './role-access.ts'
 
 type Pending = Snapshot['pending'][number]
@@ -79,11 +79,13 @@ function dataFor(s: Snapshot, r: Role, a: Args) {
         write: job.stage.write,
         output: clean(job.stage.output),
       }
+    const progress = ticketProgress(s, t)
     return {
       ...header,
       owner: clean(t.owner),
-      next: nextStep(s, t),
-      progress: status(s, t),
+      next: clean(progress.next),
+      step: clean(progress.step),
+      progress: progress.state,
       actions: s.pending
         .filter((item) => item.job?.ticket === t.id && item.order)
         .map((item) => ({ ref: item.order!.ref, stage: item.job!.stage.id, phase: item.order!.phase })),
@@ -93,14 +95,18 @@ function dataFor(s: Snapshot, r: Role, a: Args) {
   if (part === 'assignments' && !t)
     return s.ledger.tickets
       .filter((x) => x.iteration === i.id)
-      .map((x) => ({
-        ticket: x.id,
-        title: clean(x.title),
-        scope: scopes[x.scope],
-        owner: clean(x.owner),
-        progress: status(s, x),
-        next: nextStep(s, x),
-      }))
+      .map((x) => {
+        const item = ticketProgress(s, x)
+        return {
+          ticket: x.id,
+          title: clean(x.title),
+          scope: scopes[x.scope],
+          owner: clean(x.owner),
+          progress: item.state,
+          step: clean(item.step),
+          next: clean(item.next),
+        }
+      })
   if (part === 'materials') {
     const links = (
       job && t
@@ -160,16 +166,27 @@ function dataFor(s: Snapshot, r: Role, a: Args) {
         baseline: clean(c.baseline),
       }))
   if (part === 'stages' && !job)
-    return pipeline(s, { ticket: t.id }).map(({ stage, last, waiting, missing, manual }) => ({
-      stage: stage.id,
-      name: stage.label,
-      state: manual
-        ? '已手工登记'
-        : last?.receipt.state || (stage.independent === false ? '待手工登记' : '未启动'),
-      missing,
-      waiting,
-      evidence: clean(manual?.evidence || last?.result || ''),
-    }))
+    return pipeline(s, { ticket: t.id }).map((row) => {
+      const { stage, last, waiting, missing, manual, needsReview, completed, pending } = row
+      return {
+        detail: stageStatus(s, t, row),
+        stage: stage.id,
+        name: stage.label,
+        state:
+          pending || last?.unverifiedSince
+            ? 'unknown'
+            : needsReview
+              ? '待复核'
+              : manual
+                ? '已手工登记'
+                : last?.receipt.state || (stage.independent === false ? '待手工登记' : '未启动'),
+        needsReview,
+        completed,
+        missing,
+        waiting,
+        evidence: clean(manual?.evidence || last?.result || ''),
+      }
+    })
   if (part === 'boundary' && job) {
     const target = find(s.projects, job.project, '目标仓库')
     ensure(
@@ -318,6 +335,8 @@ async function authorizedStep(s: Snapshot, item: Pending, env: Environment, data
     hash({ ...fresh.start, spec: '', run: undefined }) === hash({ ...start, spec: '', run: undefined }) &&
       fresh.start.run === start.run &&
       fresh.job.scopeProof === job.scopeProof &&
+      fresh.job.confirmedContract === job.confirmedContract &&
+      (!job.parentResults || hash(fresh.job.parentResults) === hash(job.parentResults)) &&
       fresh.mode === mode &&
       fresh.job.previous === job.previous &&
       hash([
@@ -361,6 +380,29 @@ async function authorizedStep(s: Snapshot, item: Pending, env: Environment, data
   )
   return { step }
 }
+/** 单次授权不可跨阶段或借用同一总管的另一张单据。 */
+export function progressPermit(
+  s: Snapshot,
+  i: Iteration,
+  ticket: string,
+  actor: string,
+  ref?: unknown,
+): RoleTarget {
+  const mine = s.assignments.filter(
+    (x) =>
+      x.iteration === i.id &&
+      x.ticket === ticket &&
+      x.manager === actor &&
+      hasAccess(i, { kind: 'stage', id: x.id }) &&
+      (ref === undefined || (typeof ref === 'string' && !!ref && ref === x.ref)),
+  )
+  ensure(mine.length > 0, '未找到有效阶段单，请核对原 8 位短号和本版授权')
+  ensure(
+    mine.length === 1,
+    '存在多张单次授权，请逐张使用 progress <阶段单的 8 位短号> 核对，MCP 请传 args.ref。不要重复派工。',
+  )
+  return { kind: 'stage', id: mine[0].id }
+}
 export async function roleAction(s: Snapshot, a: Args, env: Environment, transport: string) {
   plain(a)
   safe(a)
@@ -397,15 +439,7 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
     )
     if (pending?.job) target = { kind: 'stage', id: pending.job.id }
   } else if (t && !job && a.action === 'progress' && i.roleMode === 'once') {
-    const mine = s.assignments.filter(
-      (x) =>
-        x.ticket === t.id &&
-        x.manager === actor &&
-        hasAccess(i, { kind: 'stage', id: x.id }) &&
-        (!a.ref || a.ref === x.ref),
-    )
-    ensure(mine.length === 1, '请核对唯一的阶段单授权和需求范围')
-    target = { kind: 'stage', id: mine[0].id }
+    target = progressPermit(s, i, t.id, actor, a.ref)
   }
   ensure(
     p.enabled && p.host === 'local' && (transport !== 'mcp' || s.bridge) && hasAccess(i, target),
@@ -452,7 +486,7 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
     for (const row of rows.filter(active)) {
       if (env.reconcile) {
         ensure(await env.reconcile(s, row), '派发身份不符，请先核对')
-        ensure(row.receipt.state !== 'unknown', '阶段回执不完整，请在面板核对')
+        ensure(!row.unverifiedSince && row.receipt.state !== 'unknown', '阶段回执不完整，请在面板核对')
         continue
       }
       const result = await env.native.check(row.receipt.dispatch, row.workspace)
@@ -462,21 +496,21 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
       )
       attach(s, row, { ...result, session: result.session || row.receipt.session })
     }
+    const summary = ticketProgress(s, t)
+    const manual = summary.rows.filter((x) => x.manual).length
     const report =
       t.id +
       ' ' +
       short(t.title) +
       ' · ' +
-      status(s, t) +
+      summary.state +
       '，' +
       rows.filter((x) => x.receipt.state === 'done').length +
       ' 次执行结束，' +
-      (!target && pipeline(s, { ticket: t.id }).some((x) => x.manual)
-        ? pipeline(s, { ticket: t.id }).filter((x) => x.manual).length + ' 个阶段已手工登记，'
-        : '') +
+      (!target && manual ? manual + ' 个阶段已手工登记，' : '') +
       t.criteria.filter((c) => !c.review && c.result === '已验收').length +
       ' 项已验收。下一步，' +
-      clean(nextStep(s, t)) +
+      clean(summary.next) +
       '。'
     if (
       i.manager &&
@@ -494,7 +528,10 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
     }
     if (target && rows.every((row) => !active(row))) finishPermit(i, target)
     await env.repo.save(s, 'progress', t.id, '需求总管核对进度')
-    return { message: report }
+    return {
+      message: report,
+      data: { status: summary.state, step: clean(summary.step), next: clean(summary.next) },
+    }
   }
   ensure(a.action === 'act' || a.action === 'receipt', '未知的角色操作')
   const item = s.pending.find(

@@ -31,7 +31,9 @@ const inputs: Record<string, string> = {
   effective: '',
   bots: '',
   show: 'session',
-  export: '',
+  export: 'sanitize',
+  confirmContract: 'version',
+  reviewImpact: 'id affected',
   report: 'facts kind strict display',
   project: 'name path create workspace orcaProject preset parent',
   edit: 'fields',
@@ -77,6 +79,8 @@ const inputs: Record<string, string> = {
   children: 'path paths',
 }
 const bools = [
+  'sanitize',
+  'affected',
   'viaManager',
   'delegate',
   'steward',

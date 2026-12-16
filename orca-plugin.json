@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "sprintkit",
   "name": "SprintKit · 迭代协作",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "license": "MIT",
   "description": "从一个工作台管理看板、项目、迭代和工作流，在右侧查看当前需求、处理阻塞与验收。",
   "icon": "plugin/assets/sprintkit-icon.png",
@@ -110,7 +110,7 @@
         "command": "/bin/sh",
         "args": [
           "-c",
-          "file=\"${HOME:?}/.sprintkit/launcher-763cc9bc5c3817c8.mjs\" && [ -f \"$file\" ] && [ ! -L \"$file\" ] && hash=$(command -p sha256sum <\"$file\" 2>/dev/null || command -p shasum -a 256 <\"$file\") && [ \"$hash\" = \"763cc9bc5c3817c8a2983da20e1433a44e9884cb6f4bcd0de9c827efaa296c2a  -\" ] && exec node \"$file\""
+          "file=\"${HOME:?}/.sprintkit/launcher-1633e9454c11e66d.mjs\" && [ -f \"$file\" ] && [ ! -L \"$file\" ] && hash=$(command -p sha256sum <\"$file\" 2>/dev/null || command -p shasum -a 256 <\"$file\") && [ \"$hash\" = \"1633e9454c11e66da9c7f605779af984aed769b0f1e6828e2685a6f6684fa571  -\" ] && exec node \"$file\""
         ]
       }
     ]

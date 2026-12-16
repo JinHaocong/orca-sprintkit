@@ -1,7 +1,7 @@
-import { status } from './activity.ts'
-import { allLinks } from './links.ts'
+import { ticketProgress, stageStatus } from './activity.ts'
+import { allLinks, isAssignment } from './links.ts'
 import { ensure, scopes } from './settings.ts'
-import { find, pipeline, type Snapshot, type Iteration } from './state.ts'
+import { find, context, type Snapshot, type Iteration } from './state.ts'
 import { bookmark } from './board-file.ts'
 import { progress } from './setup.ts'
 
@@ -10,7 +10,7 @@ export type Selection = Target & { ticket: string; stage: string }
 export type BoardRequest =
   | { op: 'view'; target?: Target; document?: string }
   | { op: 'choose'; selection: Selection; revision: number }
-  | { op: 'focus'; target: Target }
+  | { op: 'focus'; target: Target; revision?: number }
   | { op: 'launch'; target?: Target; revision?: number }
 export type BoardResult = { view?: BoardView; error?: string; message?: string; revision?: number }
 export function version(s: Snapshot, target: Target) {
@@ -24,28 +24,14 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
     .filter((t) => t.iteration === i.id)
     .map((t) => {
       const management = s.management[t.id]
-      const state = status(s, t)
-      const rows = pipeline(s, { ticket: t.id })
-      const stages = rows.map(({ stage, last, missing, waiting, manual, completed }) => {
+      const progressView = ticketProgress(s, t)
+      const { state, rows } = progressView
+      const stages = rows.map((row) => {
+        const { stage, last, missing, waiting, completed, manual, pending } = row
         const { id, label, agent, model, effort, keep, auto, start } = stage
-        const pending = s.pending.some((r) => r.job?.ticket === t.id && r.job.stage.id === id)
-        const receipt = pending ? 'unknown' : last?.receipt.state || ''
+        const receipt = pending || last?.unverifiedSince ? 'unknown' : last?.receipt.state || ''
         const done = !pending && completed
-        const detail = done
-          ? manual
-            ? '已手工登记'
-            : '已完成'
-          : receipt === 'running'
-            ? '进行中'
-            : receipt === 'failed'
-              ? '执行失败'
-              : receipt === 'unknown'
-                ? '待核对'
-                : receipt === 'done'
-                  ? '待补证据'
-                  : stage.independent === false
-                    ? '待手工登记'
-                    : '待开始'
+        const detail = stageStatus(s, t, row)
         return {
           id,
           label,
@@ -60,28 +46,14 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
           missing,
           waiting,
           date: manual?.at || last?.at || '',
+          lastCheckedAt: last?.lastCheckedAt || '',
+          unverifiedSince: last?.unverifiedSince || '',
           job: pending ? '' : last?.id || '',
           session: receipt === 'unknown' ? '' : last?.receipt.session || '',
           retained: pending ? undefined : last?.receipt.retained,
         }
       })
-      const next =
-        stages.find((x) => x.detail === '进行中') ||
-        stages.find((x) => !x.done && !x.waiting.length) ||
-        stages.find((x) => !x.done) ||
-        stages.at(-1)
-      const block = Object.keys(t.blocks).find((x) => t.blocks[x] > 0)
-      const issue = t.criteria.find((x) => x.result === '失败' || x.result === '阻塞')
-      const reason = block || (issue && issue.id + ' · ' + issue.result) || ''
-      const question =
-        management.question || management.pause || Object.keys(t.blocks).find((x) => t.blocks[x] >= 2) || ''
-      let step = next?.label || '待配置阶段'
-      if (state === '已验收') step = state
-      else if (state === '阻塞') step = reason || '待核对阻塞'
-      else if (state === '未开始')
-        step = next?.missing.includes('design') ? '待补设计稿' : next?.id === 'analysis' ? '待分析' : step
-      else if (next?.done) step = '待验收'
-      else if (next && !['进行中', '待开始'].includes(next.detail)) step = next.detail + ' · ' + next.label
+      const { step, question } = progressView
       return {
         id: t.id,
         number: t.externalId,
@@ -91,14 +63,15 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
         side: scopes[t.scope].replace(/^仅/, ''),
         state,
         step,
+        next: progressView.next,
         question,
         explicitQuestion: management.question || '',
-        current: next?.id || '',
+        current: progressView.current,
         stages,
         done: stages.filter((x) => x.done).length,
         links:
           t.id === selected?.ticket
-            ? allLinks(i, t).filter((x) => x.kind !== 'assignment' || t.links?.some((l) => l.id === x.id))
+            ? allLinks(i, t).filter((x) => !isAssignment(x.kind) || t.links?.some((l) => l.id === x.id))
             : [],
         manager: !!management.manager,
         evidence:
@@ -109,6 +82,16 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
             : [],
       }
     })
+}
+function assignmentLinks(s: Snapshot, i?: Iteration) {
+  if (!i?.links) return []
+  const pref = context(s, { iteration: i.id }).values.taskSource
+  const preferred = pref === 'manual' ? 'assignment' : pref
+  const weight = (k: string) => (k === preferred ? 0 : k === 'assignment' ? 1 : 2)
+  const links = i.links
+    .filter((x) => isAssignment(x.kind) && /^https?:\/\//i.test(x.url))
+    .sort((a, b) => weight(a.kind) - weight(b.kind))
+  return links.filter((x, n) => links.findIndex((y) => y.url === x.url) === n)
 }
 export function boardView(s: Snapshot, i: Iteration | undefined, selected?: Selection) {
   const p = i && find(s.projects, i.project, '项目')
@@ -127,6 +110,7 @@ export function boardView(s: Snapshot, i: Iteration | undefined, selected?: Sele
     path: i?.boardPath || '',
     bookmark: i ? bookmark(i) : '',
     current: s.current,
+    currentProject: s.selected,
     versions: s.iterations.map((row) => ({
       project: row.project,
       iteration: row.id,
@@ -135,8 +119,10 @@ export function boardView(s: Snapshot, i: Iteration | undefined, selected?: Sele
     ticket: ticket?.id || '',
     stage,
     tickets,
-    assignments: i?.links?.filter((l) => l.kind === 'assignment') || [],
-    workers: s.assignments.filter((j) => j.iteration === i?.id && j.receipt.state === 'running').length,
+    assignments: assignmentLinks(s, i),
+    workers: s.assignments.filter(
+      (j) => j.iteration === i?.id && j.receipt.state === 'running' && !j.unverifiedSince,
+    ).length,
     accepted: tickets.filter((t) => t.state === '已验收').length,
     blocked: tickets.filter((t) => t.state === '阻塞').length,
   }

@@ -28,8 +28,59 @@ export function createPanels(host) {
     const ticketOnly = atom(false);
     const ticket = atom(''), draft = atom({}), error = atom(''), message = atom(''), loading = atom(false);
     const preview = atom(null), results = atom({});
+    const leaving = atom(null);
+    const views = new Set([
+        'manualOpen',
+        'importOpen',
+        'botOpen',
+        'showPath',
+        'page',
+        'stage',
+        'template',
+        'openResult',
+    ]);
+    function edited() {
+        return !!read(preview) || !!read(leaving) || Object.keys(read(draft)).some((key) => !views.has(key));
+    }
+    function clearForm() {
+        set(draft, {});
+        set(results, {});
+        set(preview, null);
+        set(leaving, null);
+        set(error, '');
+        set(message, '');
+    }
+    function guardNavigation(next) {
+        if (read(loading) || read(leaving))
+            return;
+        if (!edited())
+            return next();
+        set(leaving, { next });
+    }
+    function finishNavigation(discard) {
+        const planned = read(leaving);
+        set(leaving, null);
+        if (!discard || !planned)
+            return;
+        clearForm();
+        return planned.next();
+    }
+    function refreshForm() {
+        return guardNavigation(() => {
+            clearForm();
+            return request('read');
+        });
+    }
+    function openTicket(id) {
+        return guardNavigation(() => {
+            clearForm();
+            set(ticket, id);
+        });
+    }
     const value = (k, initial = '') => read(draft)[k] ?? initial;
     function put(k, v) {
+        if (k === 'version' || k === 'level')
+            set(results, {});
         update(draft, (d) => (k === 'level' ? { level: v } : { ...d, [k]: v }));
         set(preview, null);
     }
@@ -61,21 +112,39 @@ export function createPanels(host) {
     }
     function navigate(name) {
         set(tab, name);
-        set(draft, {});
-        set(results, {});
-        set(preview, null);
-        set(error, '');
-        set(message, '');
+        clearForm();
     }
     async function request(op, args = {}, pending) {
-        const command = pending ?? { op, args, revision: read(snapshot).revision };
+        const original = read(snapshot);
+        const page = read(tab), selectedTicket = read(ticket);
+        const command = pending ?? { op, args, revision: original.revision };
         set(loading, true);
         set(error, '');
         set(message, '');
         try {
             const answer = await plugin.request('sprintkit', command, { timeoutMs: 120000 });
-            const old = read(snapshot);
-            set(snapshot, answer.state);
+            if (page !== read(tab) ||
+                selectedTicket !== read(ticket) ||
+                answer.state.revision < read(snapshot).revision)
+                return;
+            const next = answer.state;
+            const changed = original.selected !== next.selected ||
+                original.current !== next.current ||
+                (!!selectedTicket &&
+                    !next.ledger.tickets.some((t) => t.id === selectedTicket && t.iteration === next.current));
+            if (changed) {
+                const keepInput = edited() && (!pending || !!answer.error);
+                set(results, {});
+                set(preview, null);
+                if (keepInput) {
+                    set(error, '项目、迭代或需求已变化。当前仍保留原范围的输入，请留存后重新读取。');
+                    return;
+                }
+                clearForm();
+                if (!read(ticketOnly) && original.selected)
+                    set(ticket, '');
+            }
+            set(snapshot, next);
             if (answer.error) {
                 set(preview, null);
                 set(error, answer.error);
@@ -89,14 +158,14 @@ export function createPanels(host) {
                 return;
             }
             set(preview, null);
-            if (answer.data !== undefined)
+            if (!changed && answer.data !== undefined)
                 update(results, (r) => ({ ...r, [op]: answer.data }));
+            if (op === 'accept' && answer.data?.stale === true) {
+                set(message, '旧证据仅归档，当前结论、阻塞和返工记录不变。请核对基线与资料修订。');
+                return;
+            }
             if (pending) {
                 set(draft, {});
-                if (old.selected !== answer.state.selected || old.current !== answer.state.current) {
-                    set(ticket, '');
-                    set(results, {});
-                }
                 if (op === 'iteration' || op === 'initialize')
                     set(tab, '迭代管理');
                 if (op === 'import' || op === 'file')
@@ -115,9 +184,9 @@ export function createPanels(host) {
     }
     function setup(ctx) {
         ctx.subscriptions.push(plugin.on('changed', ({ revision }) => {
-            if (revision !== read(snapshot).revision && !read(loading)) {
-                const modified = Object.keys(read(draft)).length > 0;
-                if (modified) {
+            if (revision > read(snapshot).revision && !read(loading)) {
+                if (edited()) {
+                    set(results, {});
                     set(error, '其他入口已更新。请刷新后对照修改。');
                     set(preview, null);
                 }
@@ -172,7 +241,7 @@ export function createPanels(host) {
         navigate(name);
         set(entry, open);
     }
-    return { pages, snapshot, tab, ticketOnly, ticket, draft, error, message, loading, preview, results, value, put, words, field, toggle, opts, select, fail, button, here, navigate, request, setup, layer, icon, clip, entry, jump };
+    return { pages, snapshot, tab, ticketOnly, ticket, draft, error, message, loading, preview, results, leaving, edited, clearForm, guardNavigation, finishNavigation, refreshForm, openTicket, value, put, words, field, toggle, opts, select, fail, button, here, navigate, request, setup, layer, icon, clip, entry, jump };
   })();
   // report-ui.tsx
   const reportUi = (() => {
@@ -378,7 +447,8 @@ export function createPanels(host) {
             return null;
         const version = value('version', i?.version || '');
         const target = s.iterations.find((row) => row.project === p.id && row.version === version.trim());
-        const mode = value('mode', target?.workspace ? 'existing' : 'record');
+        const scopeKey = 'init:' + JSON.stringify([p.id, target?.id ?? '', version.trim()]) + '.';
+        const mode = value(scopeKey + 'mode', target?.workspace ? 'existing' : 'record');
         const pending = s.pending.find((x) => x.shared && x.shared.iteration === target?.id)?.shared;
         const settings = context(s, target ? { iteration: target.id } : { project: p.id }).values;
         const access = duration(settings.roleDuration);
@@ -389,15 +459,15 @@ export function createPanels(host) {
         const list = read(results).inventory?.workspaces.filter((w) => (!w.hostId || w.hostId === 'local') && w.path === (target?.versionPath || p.root)) || [];
         const versions = read(results).versions?.filter((w) => w.path === p.root && w.id.includes('::workspace:'));
         const workspaces = [...new Map([...list, ...(versions || [])].map((w) => [w.id, w])).values()];
-        const source = value('source', 'links');
+        const source = value(scopeKey + 'source', 'links');
         const bot = projectBot(s, p);
         const route = bot?.status === '已绑定' && bot.proof && !target?.manager
             ? 'steward'
             : target?.layered
                 ? 'iteration'
                 : 'plugin';
-        const routed = value('handover', route);
-        const bindingKey = 'reuse.' + JSON.stringify([p.id, target?.id ?? version.trim()]) + '.';
+        const routed = value(scopeKey + 'handover', route);
+        const bindingKey = scopeKey + 'reuse.';
         const candidates = [
             ...(!target?.manager ? [['iteration', '迭代总管']] : []),
             ...s.ledger.tickets
@@ -415,9 +485,9 @@ export function createPanels(host) {
         const advanced = value(bindingKey + 'advanced') === 'true';
         const init = () => {
             const links = Object.entries(kinds)
-                .filter(([k]) => value('init.' + k))
-                .map(([kind]) => ({ kind, url: value('init.' + kind) }));
-            const workspace = value('init-workspace', '-');
+                .filter(([k]) => value(scopeKey + 'init.' + k))
+                .map(([kind]) => ({ kind, url: value(scopeKey + 'init.' + kind) }));
+            const workspace = value(scopeKey + 'init-workspace', '-');
             const tasks = source === 'text'
                 ? {
                     source: 'manual',
@@ -425,7 +495,7 @@ export function createPanels(host) {
                         {
                             page: 1,
                             totalPages: 1,
-                            items: value('tasks')
+                            items: value(scopeKey + 'tasks.' + source)
                                 .trim()
                                 .split('\n')
                                 .map((line) => {
@@ -444,7 +514,7 @@ export function createPanels(host) {
                     ],
                 }
                 : source === 'json'
-                    ? JSON.parse(value('tasks'))
+                    ? JSON.parse(value(scopeKey + 'tasks.' + source))
                     : null;
             return request('initialize', {
                 project: p.id,
@@ -454,12 +524,14 @@ export function createPanels(host) {
                 ...(links.length ? { links } : {}),
                 ...(workspace !== '-' && mode === 'existing' ? { workspace } : {}),
                 ...(tasks ? { tasks } : {}),
-                ...(source === 'file' ? { file: value('taskfile') } : {}),
+                ...(source === 'file' ? { file: value(scopeKey + 'taskfile') } : {}),
                 ...(mode === 'folder' ? { dedicated: true } : {}),
-                ...(mode === 'shared' && pending?.requestId && value('replay.' + target?.id) === 'true'
+                ...(mode === 'shared' && pending?.requestId && value(scopeKey + 'replay.' + target?.id) === 'true'
                     ? { replay: true }
                     : {}),
-                ...(mode !== 'record' && value('managers') ? { createManagers: value('managers') === 'true' } : {}),
+                ...(mode !== 'record' && value(scopeKey + 'managers')
+                    ? { createManagers: value(scopeKey + 'managers') === 'true' }
+                    : {}),
                 ...(mode === 'record'
                     ? {}
                     : advanced
@@ -472,23 +544,25 @@ export function createPanels(host) {
         return (h(Collapsible, { title: i ? '初始化或继续交接' : '初始化迭代', defaultOpen: !i },
             h(Stack, { gap: "sm" },
                 field('version', '版本号', i?.version || '', '例如 R12'),
+                i && version.trim() !== i.version && (h(Text, { muted: true }, "\u5DF2\u5207\u6362\u586B\u5199\u76EE\u6807\u3002\u4E0D\u540C\u7248\u672C\u7684\u5206\u5DE5\u3001\u8D44\u6599\u548C\u4F1A\u8BDD\u6620\u5C04\u5206\u522B\u6682\u5B58\uFF0C\u63D0\u4EA4\u524D\u6539\u56DE\u539F\u7248\u672C\u53F7\u53EF\u7EE7\u7EED\u586B\u5199\u3002")),
                 settings.taskSource === 'manual' && (h(Text, { muted: true }, "\u9996\u9009\u624B\u5DE5\u5206\u5DE5\u3002\u5728\u300C\u4EFB\u52A1\u6570\u636E\u300D\u9009\u62E9\u300C\u624B\u5DE5\u5206\u5DE5\u6E05\u5355\u300D\uFF0C\u6BCF\u884C\u767B\u8BB0\u4E00\u6761\u4EFB\u52A1\u3002\u4EC5\u653E\u94FE\u63A5\u4E5F\u53EF\u4EE5\u7A0D\u540E\u518D\u8865\u3002")),
-                sourceKeys.map((k) => field('init.' + k, sourceLabels[k])),
+                sourceKeys.map((k) => field(scopeKey + 'init.' + k, sourceLabels[k])),
                 h(Collapsible, { title: "\u66F4\u591A\u8D44\u6599" },
                     h(Stack, null, Object.entries(kinds)
                         .slice(2)
-                        .map(([k, label]) => field('init.' + k, label + '链接')))),
-                select('source', '任务数据', {
+                        .map(([k, label]) => field(scopeKey + 'init.' + k, label + '链接')))),
+                select(scopeKey + 'source', '任务数据', {
                     links: '仅登记链接或沿用已有需求',
                     text: '手工分工清单',
                     file: '文件路径',
                     json: '粘贴任务 JSON',
                 }),
                 source === 'text' &&
-                    field('tasks', '每行一条任务', '', '编号 | 短标题 | 负责人 | frontend / backend | 需求编号 | 需求名称 | 任务说明', true),
-                source === 'json' && field('tasks', '来源分页数据', '', '含 source、pages 的对象', true),
-                source === 'file' && field('taskfile', '任务文件绝对路径'),
-                select('mode', '工作区与交接', {
+                    field(scopeKey + 'tasks.' + source, '每行一条任务', '', '编号 | 短标题 | 负责人 | frontend / backend | 需求编号 | 需求名称 | 任务说明', true),
+                source === 'json' &&
+                    field(scopeKey + 'tasks.' + source, '来源分页数据', '', '含 source、pages 的对象', true),
+                source === 'file' && field(scopeKey + 'taskfile', '任务文件绝对路径'),
+                select(scopeKey + 'mode', '工作区与交接', {
                     record: '仅登记本地迭代',
                     shared: '新建或找回版本工作区（共享原目录）',
                     existing: '复用指定工作区并交接',
@@ -508,7 +582,7 @@ export function createPanels(host) {
                     !!pending?.requestId &&
                         !pending.receiptId &&
                         !pending.invalid &&
-                        toggle('replay.' + target?.id, '仅回放原请求 ' + pending.requestId))),
+                        toggle(scopeKey + 'replay.' + target?.id, '仅回放原请求 ' + pending.requestId))),
                 (mode === 'shared' || mode === 'existing') && !target?.versionPath && (h(Stack, { gap: "xs" },
                     button('核对文件夹版本', () => request('versions', { project: p.id })),
                     versions && h(Text, { muted: true },
@@ -524,12 +598,12 @@ export function createPanels(host) {
                 mode === 'existing' && (h(Stack, null,
                     button('选择工作区', () => request('inventory')),
                     !!workspaces.length &&
-                        select('init-workspace', '指定已有工作区', {
+                        select(scopeKey + 'init-workspace', '指定已有工作区', {
                             '-': '沿用原绑定',
                             ...Object.fromEntries(workspaces.slice(0, 499).map((w) => [w.id, w.name + ' · ' + w.id])),
                         }, '-'))),
                 mode !== 'record' && (h(Stack, { gap: "xs" },
-                    select('handover', '交接方式', {
+                    select(scopeKey + 'handover', '交接方式', {
                         plugin: '插件代办管理会话',
                         iteration: '迭代总管本人确认分工',
                         ...(bot?.status === '已绑定' && !target?.manager
@@ -563,7 +637,7 @@ export function createPanels(host) {
                         !target.rolesEnded &&
                             button('结束本版角色协作', () => request('authorizeRoles', { iteration: target.id, enabled: false, end: true }))))),
                 mode !== 'record' &&
-                    (settings['bot.reuse'] === '仅复用' ? (h(Text, { muted: true }, "\u5F53\u524D\u504F\u597D\u53EA\u590D\u7528\u5DF2\u6838\u5B9E\u7684\u603B\u7BA1")) : (toggle('managers', '按需创建总管（可能消耗模型额度）', settings['bot.autoCreate'] === true))),
+                    (settings['bot.reuse'] === '仅复用' ? (h(Text, { muted: true }, "\u5F53\u524D\u504F\u597D\u53EA\u590D\u7528\u5DF2\u6838\u5B9E\u7684\u603B\u7BA1")) : (toggle(scopeKey + 'managers', '按需创建总管（可能消耗模型额度）', settings['bot.autoCreate'] === true))),
                 mode !== 'record' && (h(Collapsible, { title: "\u590D\u7528\u5DF2\u6709\u603B\u7BA1\uFF08\u53EF\u9009\uFF09" },
                     h(Stack, null,
                         h(Text, { muted: true }, "\u5DF2\u7ED1\u5B9A\u7684\u4F1A\u8BDD\u4F1A\u81EA\u52A8\u590D\u7528\u3002\u53EA\u586B\u5199\u6838\u5B9E\u8FC7\u7684\u539F\u4F1A\u8BDD ID\uFF0C\u7559\u7A7A\u6CBF\u7528\u521B\u5EFA\u7B56\u7565\u3002"),
@@ -692,7 +766,7 @@ export function createPanels(host) {
     const Separator = "Separator";
     const { read } = host;
     const { presets, scopes } = lib7;
-    const { here, icon, clip, entry, jump, request, field, select, button, toggle, value, put, opts, words, results } = ui;
+    const { here, guardNavigation, icon, clip, entry, jump, request, field, select, button, toggle, value, put, opts, words, results } = ui;
     function Projects() {
         const { s, p } = here();
         const inventory = read(results).inventory;
@@ -729,11 +803,11 @@ export function createPanels(host) {
                         row.report.status,
                     ].join('  ·  '), onPress: () => row.id === p.id
                         ? put('showPath', value('showPath') === 'yes' ? '' : 'yes')
-                        : request('select', { project: row.id }) })))),
+                        : guardNavigation(() => request('select', { project: row.id })) })))),
                 h(Separator, null),
                 h(Row, { wrap: true, justify: "between" },
                     h(Text, { weight: "semibold" }, clip(p.name, 18)),
-                    button('管理迭代', () => jump('迭代管理'), true)))) : (h(Stack, { gap: "xs" },
+                    button('管理迭代', () => guardNavigation(() => jump('迭代管理')), true)))) : (h(Stack, { gap: "xs" },
                 h(Heading, null, "\u63A5\u5165\u7B2C\u4E00\u4E2A\u9879\u76EE"),
                 h(Text, { muted: true }, "\u9009\u62E9\u5DF2\u6709\u5DE5\u4F5C\u533A\u6216\u76EE\u5F55\uFF0C\u4E5F\u53EF\u65B0\u5EFA\u805A\u5408\u76EE\u5F55\u3002"))),
             h(Collapsible, { title: p ? '添加项目' : '选择项目入口', defaultOpen: !p },
@@ -890,7 +964,9 @@ export function createPanels(host) {
                     ' ',
                     i.workspace ? '工作区已绑定' : '工作区待绑定'),
                 iterations.length > 1 && (h(Collapsible, { title: "\u5207\u6362\u8FED\u4EE3" },
-                    h(List, { label: "\u5DF2\u6709\u8FED\u4EE3" }, iterations.map((row) => (h(ListItem, { key: row.id, title: clip(row.version), current: i.id === row.id, icon: "calendar", onPress: () => request('select', { iteration: row.id }) })))))),
+                    h(List, { label: "\u5DF2\u6709\u8FED\u4EE3" }, iterations.map((row) => (h(ListItem, { key: row.id, title: clip(row.version), current: i.id === row.id, icon: "calendar", onPress: () => row.id === i.id
+                            ? undefined
+                            : guardNavigation(() => request('select', { iteration: row.id })) })))))),
                 h(Separator, null))),
             h(Intake, null),
             i && (h(Stack, null,
@@ -987,7 +1063,7 @@ export function createPanels(host) {
     const { render } = lib8;
     const { projectBot } = lib6;
     const { startWizard } = wizardUi;
-    const { stage, stageLabels, names, nameLabels, formatName, presets, reportLabels } = lib7;
+    const { stage, resetStage, stageLabels, names, nameLabels, formatName, presets, reportLabels } = lib7;
     const { button, icon, clip, entry, jump, layer, here, request, field, value, words, select, toggle, put, results } = ui;
     function CatalogView() {
         const entries = read(results).discover;
@@ -1114,7 +1190,16 @@ export function createPanels(host) {
         })));
     }
     function Workflow() {
-        const { control, level, scope, values, sources, save } = layer(), { s } = here();
+        const { control, level, scope, values, sources, save } = layer(), { s, p, i, t } = here();
+        const local = level === 'personal'
+            ? s.personal
+            : level === 'project'
+                ? p?.config
+                : level === 'iteration'
+                    ? i?.config
+                    : t
+                        ? s.management[t.id].config
+                        : undefined;
         const stages = values.stages;
         const current = stages.find((x) => x.id === value('stage')) || stages[0];
         const prefix = level + current.id + '.';
@@ -1171,7 +1256,7 @@ export function createPanels(host) {
             const changed = [...stages];
             changed.splice(index, 1);
             changed.splice(index + by, 0, current);
-            return save({ stages: changed });
+            return save({ stageOrder: changed.map((row) => row.id) });
         }
         const input = (key) => fields[Object.keys(stageLabels).indexOf(key)];
         const editor = (h(Box, { background: "muted", padding: "sm", radius: "sm", gap: "sm" },
@@ -1211,7 +1296,7 @@ export function createPanels(host) {
                 button('保存阶段', () => save(Object.fromEntries(Object.entries(row)
                     .filter(([key, v]) => JSON.stringify(current[key]) !== JSON.stringify(v))
                     .map(([key, v]) => ['role.' + current.id + '.' + key, v]))), true),
-                button('恢复本角色覆盖', () => save(Object.fromEntries(Object.keys(stageLabels).map((key) => ['role.' + current.id + '.' + key, null])))),
+                button('恢复本角色覆盖', () => save(resetStage(local ?? {}, current.id))),
                 button('恢复阶段列表继承', () => save({ stages: null })))));
         return (h(Stack, { gap: "sm" },
             h(Row, { justify: "between", wrap: true },
@@ -1391,8 +1476,11 @@ export function createPanels(host) {
                     button('恢复 ' + k, () => save({ [k]: null }))))))),
             h(Collapsible, { title: "\u8DE8\u9879\u76EE\u8FC1\u79FB", description: "\u5BFC\u5165\u4E0E\u5BFC\u51FA\u53EF\u79FB\u690D\u9884\u8BBE" },
                 h(Stack, null,
-                    button('生成可移植预设', () => request('export', { ...scope, level })),
+                    button('生成可移植预设', () => request('export', { ...scope, level, sanitize: true })),
                     !!bundle && (h(Stack, null,
+                        h(Text, { muted: true }, bundle.omitted?.length
+                            ? '已移除或替换以下敏感内容，请核对后分享。' + bundle.omitted.join('、')
+                            : '分享前请核对自定义提示词和路径。'),
                         h(CodeView, { code: JSON.stringify(bundle, null, 2).slice(0, 15000), wrap: true }),
                         button('另存 JSON', () => files.saveAs({
                             suggestedName: 'sprintkit.json',
@@ -1430,7 +1518,14 @@ export function createPanels(host) {
                             field(item.key, '已核对的宿主结果和依据'),
                             item.key.startsWith('share/') &&
                                 field('delivery.' + item.key, '原消息请求 ID（核实成功后免重送）'),
-                            item.job && !item.viaManager && field('original.' + item.key, '原始 Dispatch ID'),
+                            item.runOnly && (h(Text, null,
+                                "\u539F Run \u00B7 ",
+                                item.job?.receipt.run,
+                                "\u3002\u4EC5\u5728\u6838\u5B9E\u6CA1\u6709\u4EFB\u52A1\u540E\u89E3\u9664\u5360\u4F4D\uFF0C\u4FDD\u7559\u539F\u7F16\u53F7\u3002")),
+                            item.job &&
+                                !item.runOnly &&
+                                !item.viaManager &&
+                                field('original.' + item.key, '原始 Dispatch ID'),
                             item.viaManager && (h(Text, null, "\u8BF7\u5207\u56DE\u539F\u8FED\u4EE3\uFF0C\u70B9\u51FB\u300C\u6838\u5BF9\u603B\u7BA1\u56DE\u6267\u300D\u3002\u672A\u53D6\u5F97\u56DE\u590D\u6216\u6295\u9012\u8D85\u65F6\u4E0D\u4EE3\u8868\u672A\u6D3E\u53D1\u3002")),
                             item.order && toggle('cancel.' + item.key, '明确撤销尚未领取的授权'),
                             item.job && toggle('absent.' + item.key, '已核实宿主未发出此任务'),
@@ -1489,6 +1584,7 @@ export function createPanels(host) {
   // panel.tsx
   const panel = (() => {
     const { fieldsText } = lib1;
+    const { allLinks, evidenceVersions } = lib4;
     const { Report } = reportUi;
     const { References } = intakeUi;
     const { wizard, SetupPanel, Invitation, watchWizard } = wizardUi;
@@ -1510,12 +1606,11 @@ export function createPanels(host) {
     const EmptyState = "EmptyState";
     const Spinner = "Spinner";
     const { plugin, read, set } = host;
-    const { iterationFacts, status, nextStep, ticketFacts } = lib3;
-    const { pipeline } = lib2;
+    const { acceptancePercent, iterationFacts, status, ticketFacts, stageStatus, ticketProgress } = lib3;
     const { scopes, shortTitle } = lib7;
     const { Projects, Iterations } = projectsUi;
     const { Workflow, Roles, Reports, Preferences } = settingsUi;
-    const { setup: setupUi, icon, clip, jump, tab, pages, here, ticket, ticketOnly, request, snapshot, preview, error, message, button, navigate, select, field, value, loading, draft, results } = ui;
+    const { setup: setupUi, icon, clip, jump, tab, pages, here, ticket, ticketOnly, request, snapshot, preview, error, message, button, navigate, select, field, value, loading, guardNavigation, openTicket, refreshForm, leaving, finishNavigation, results } = ui;
     function setup(ctx) {
         setupUi(ctx);
         watchWizard(ctx);
@@ -1535,13 +1630,13 @@ export function createPanels(host) {
         const { s, i, t, values } = here();
         if (!i || !t)
             return null;
-        const m = s.management[t.id], items = pipeline(s, { ticket: t.id });
+        const m = s.management[t.id], progress = ticketProgress(s, t), items = progress.rows;
         const target = { ticket: t.id }, job = s.assignments.filter((j) => j.ticket === t.id);
         return (h(Stack, { gap: "md" },
             h(Stack, { gap: "sm" },
                 h(Row, { justify: "between", wrap: true },
-                    !read(ticketOnly) && (h(Button, { size: "sm", variant: "ghost", icon: "collapse", onPress: () => set(ticket, '') }, "\u6982\u89C8")),
-                    h(Badge, null, status(s, t))),
+                    !read(ticketOnly) && (h(Button, { size: "sm", variant: "ghost", icon: "collapse", onPress: () => openTicket('') }, "\u6982\u89C8")),
+                    h(Badge, null, progress.state)),
                 h(Heading, null,
                     t.externalId,
                     " \u00B7 ",
@@ -1551,28 +1646,37 @@ export function createPanels(host) {
                     " \u00B7 ",
                     t.owner),
                 h(Stack, null,
-                    h(Text, { weight: "semibold" }, nextStep(s, t)),
+                    h(Text, { weight: "semibold" }, progress.next),
                     h(Text, { muted: true },
                         t.source,
                         " \u00B7 ",
                         t.id,
                         " \u00B7 ",
                         t.aliases.join('、')),
-                    Object.keys(t.blocks).map((k) => (h(Text, { key: k, tone: "warning" },
+                    progress.risks.map((k) => (h(Text, { key: k, tone: "warning" },
                         k,
-                        " \u00B7 ",
-                        t.blocks[k],
-                        " \u8F6E"))),
+                        t.blocks[k] ? ' · ' + t.blocks[k] + ' 轮' : ''))),
                     !m.manager && i.workspace && (h(Collapsible, { title: "\u590D\u7528\u5DF2\u6709\u603B\u7BA1" }, field('session', '已有会话 ID'))),
                     h(Row, { wrap: true },
                         button(m.manager ? '核对总管' : '建立需求总管', () => request('manager', { ...target, session: value('session') }), !m.manager, !i.workspace),
                         m.manager && button('进入总管', () => request('open', target)),
-                        !i.workspace && button('绑定工作区', () => navigate('迭代管理'))),
+                        !i.workspace && button('绑定工作区', () => guardNavigation(() => navigate('迭代管理')))),
                     h(Text, { muted: true }, m.manager ? '已绑定需求总管' : '可先登记验收和关联资料'),
                     !!m.pause && h(Text, { tone: "warning" }, m.pause),
                     items.some((x) => x.stage.independent !== false && x.stage.auto) || m.automation
                         ? button(m.automation ? '停止自动推进' : '授权本需求自动推进', () => request('automate', { ...target, enabled: !m.automation }))
                         : null)),
+            t.pendingMaterials?.map((id) => {
+                const link = allLinks(i, t).find((x) => x.id === id);
+                return (h(Stack, { key: id },
+                    h(Text, { tone: "warning" },
+                        "\u8BF7\u6838\u5BF9\u65B0\u589E\u8D44\u6599\u300C",
+                        link?.name || id,
+                        "\u300D\u5BF9\u672C\u9700\u6C42\u7684\u5F71\u54CD"),
+                    h(Row, { wrap: true },
+                        button('影响验收，安排复验', () => request('reviewImpact', { ...target, id, affected: true })),
+                        button('不影响原验收', () => request('reviewImpact', { ...target, id, affected: false })))));
+            }),
             h(References, { requirement: true }),
             !!t.work?.length && (h(Collapsible, { title: '任务分工 · ' + t.work.length },
                 h(Stack, null, t.work.map((row) => (h(Text, { key: row.externalId },
@@ -1602,6 +1706,10 @@ export function createPanels(host) {
                     field('ver', '版本标记（可选）', '', '完整网址请用资料链接入口'),
                     button('关联资料', () => request('link', { ...target, key: value('key', 'prd'), value: value('ver') })),
                     h(Text, null, fieldsText(t.inputs) || '暂无输入版本'),
+                    !!t.inputs.contract &&
+                        (t.confirmedContract === t.inputs.contract ? (h(Text, { muted: true }, "\u5DF2\u786E\u8BA4\u5F53\u524D\u5951\u7EA6\u7248\u672C\uFF0C\u4ECD\u987B\u901A\u8FC7\u4ED3\u5E93\u548C\u5E76\u884C\u51B2\u7A81\u68C0\u67E5\u3002")) : (h(Stack, null,
+                            h(Text, { muted: true }, "\u5DF2\u767B\u8BB0\u5951\u7EA6\uFF0C\u524D\u540E\u7AEF\u5E76\u884C\u5199\u5165\u524D\u9700\u786E\u8BA4\u7248\u672C\u7A33\u5B9A\u3002"),
+                            button('确认当前契约已稳定', () => request('confirmContract', { ...target, version: t.inputs.contract }))))),
                     h(Text, { muted: true }, t.changes.slice(-6).join(' · ')))),
             h(Collapsible, { title: "\u9636\u6BB5\u4E0E\u4F1A\u8BDD", description: job.length + ' 次派工' },
                 h(Stack, null,
@@ -1609,95 +1717,96 @@ export function createPanels(host) {
                     field('env', '共享环境（可选）'),
                     field('data', '测试数据标识（可选）'),
                     field('note', '本次说明或返工要求'),
-                    items.map(({ stage, last, waiting, missing, manual }) => (h(Collapsible, { key: stage.id, title: stage.label, description: stage.independent === false
-                            ? manual
-                                ? '已手工登记'
-                                : last && last.receipt.state !== 'done'
-                                    ? stages[last.receipt.state]
-                                    : '待手工登记'
-                            : last
-                                ? stages[last.receipt.state]
-                                : '待启动' },
-                        h(Stack, { gap: "xs" },
-                            (!!waiting.length || !!missing.length) && (h(Text, { muted: true },
-                                "\u7B49\u5F85",
-                                ' ',
-                                [
-                                    ...waiting.map((id) => items.find((x) => x.stage.id === id)?.stage.label),
-                                    ...missing,
-                                ].join('、'))),
-                            h(Text, { muted: true },
-                                s.projects.find((p) => p.id === (m.targets[stage.id] || i.project))?.name,
-                                " \u00B7",
-                                ' ',
-                                stage.independent === false ? '需求总管手工跟进' : stage.model || '继承模型',
-                                " \u00B7",
-                                ' ',
-                                stage.write ? '可写 ' + stage.paths.join('、') : '只读'),
-                            stage.independent === false && (h(Stack, { gap: "xs" },
-                                h(Text, { muted: true }, "\u8BF7\u5728\u539F\u9700\u6C42\u603B\u7BA1\u4F1A\u8BDD\u4E2D\u8DDF\u8FDB\u3002\u767B\u8BB0\u9636\u6BB5\u8BC1\u636E\u4E0D\u4F1A\u542F\u52A8 Worker\uFF0C\u4EA7\u54C1\u9A8C\u6536\u987B\u53E6\u884C\u767B\u8BB0\u3002"),
-                                m.manager && button('打开原需求总管', () => request('open', target)),
-                                manual ? (h(Text, null,
-                                    manual.at,
-                                    " \u00B7 ",
-                                    manual.evidence)) : (h(Stack, { gap: "xs" },
-                                    m.manual?.some((row) => row.stage === stage.id) && (h(Text, { tone: "warning" }, "\u65E7\u51ED\u8BC1\u5DF2\u5931\u6548\uFF0C\u8BF7\u6309\u5F53\u524D\u8303\u56F4\u91CD\u65B0\u6838\u5BF9\u3002")),
-                                    last && last.receipt.state !== 'done' && (h(Text, { tone: "warning" }, "\u8BF7\u5148\u6838\u5BF9\u539F Worker \u56DE\u6267\u3002\u539F\u4EFB\u52A1\u5931\u8D25\u65F6\u8BF7\u6062\u590D\u72EC\u7ACB\u6267\u884C\u5E76\u91CD\u8BD5\u3002")),
-                                    field('manual.' + t.id + '.' + stage.id, '手工阶段证据', '', '输入实际结果和可核对的证据位置', true),
-                                    button('预览登记完成', () => request('manualStage', {
-                                        ...target,
-                                        stage: stage.id,
-                                        evidence: value('manual.' + t.id + '.' + stage.id),
-                                    }), true, !m.manager ||
-                                        !!waiting.length ||
-                                        !!missing.length ||
-                                        !value('manual.' + t.id + '.' + stage.id).trim() ||
-                                        (!!last && last.receipt.state !== 'done') ||
-                                        s.pending.some((r) => r.job?.ticket === t.id)))))),
-                            h(Row, { wrap: true },
-                                stage.independent !== false &&
-                                    (!last || ['done', 'failed'].includes(last.receipt.state)) &&
-                                    m.executor !== 'plugin' &&
-                                    !s.pending.some((row) => row.job?.ticket === t.id) &&
-                                    button(last
-                                        ? '交由总管' + (last.receipt.state === 'failed' ? '重试' : '接续')
-                                        : '交由需求总管派工', () => request('dispatch', {
-                                        ...target,
-                                        stage: stage.id,
-                                        viaManager: true,
-                                        follow: !!last,
-                                        environment: value('env'),
-                                        data: value('data'),
-                                        note: value('note'),
-                                    }), true, !m.manager || !!waiting.length || !!missing.length),
-                                stage.independent !== false &&
-                                    m.executor !== 'manager' &&
-                                    !s.pending.some((row) => row.job?.ticket === t.id) &&
-                                    (!last || ['done', 'failed'].includes(last.receipt.state)) &&
-                                    button(last?.receipt.state === 'failed' ? '重试原任务' : last ? '接续阶段' : '启动阶段', () => request('dispatch', {
-                                        ...target,
-                                        stage: stage.id,
-                                        follow: !!last,
-                                        environment: value('env'),
-                                        data: value('data'),
-                                        note: value('note'),
-                                    }), false, !m.manager || !!waiting.length || !!missing.length),
-                                last && button('进入会话', () => request('open', { ...target, job: last.id })),
-                                last?.receipt.retained === true && h(Text, { muted: true }, "\u5BBF\u4E3B\u5DF2\u4FDD\u7559\u4F1A\u8BDD"),
-                                last?.receipt.retained === false && h(Text, { muted: true }, "\u5BBF\u4E3B\u672A\u786E\u8BA4\u4FDD\u7559\u4F1A\u8BDD"),
-                                last?.receipt.dispatch &&
-                                    button('回看记录', () => request('readWorker', { ...target, job: last.id })),
-                                last?.receipt.state === 'done' &&
-                                    !last.result &&
-                                    button('补录证据', () => request('check', { ...target, job: last.id, result: value('result') }), false, !value('result')),
-                                last &&
-                                    ['unknown', 'running'].includes(last.receipt.state) &&
-                                    button('核对回执', () => request('check', {
-                                        ...target,
-                                        job: last.id,
-                                        dispatch: value('dispatch'),
-                                        result: value('result'),
-                                    }))))))),
+                    items.map((row) => {
+                        const { stage, last, waiting, missing, manual } = row;
+                        return (h(Collapsible, { key: stage.id, title: stage.label, description: stageStatus(s, t, row) },
+                            h(Stack, { gap: "xs" },
+                                !!last?.unverifiedSince && (h(Text, { tone: "warning" },
+                                    "\u81EA ",
+                                    new Date(last.unverifiedSince).toLocaleString(),
+                                    ' ',
+                                    "\u8D77\u672A\u80FD\u786E\u8BA4\u56DE\u6267\u3002\u8BF7\u6838\u5BF9\u539F\u6D3E\u5DE5\uFF0C\u52FF\u91CD\u590D\u63D0\u4EA4\u3002")),
+                                row.needsReview && (h(Text, { tone: "warning" }, "\u8F93\u5165\u7248\u672C\u6216\u524D\u7F6E\u7ED3\u8BBA\u5DF2\u53D8\u5316\uFF0C\u8BF7\u6309\u5F53\u524D\u8303\u56F4\u91CD\u65B0\u6838\u5BF9\u539F\u9636\u6BB5\u3002")),
+                                (!!waiting.length || !!missing.length) && (h(Text, { muted: true },
+                                    "\u7B49\u5F85",
+                                    ' ',
+                                    [
+                                        ...waiting.map((id) => items.find((x) => x.stage.id === id)?.stage.label),
+                                        ...missing,
+                                    ].join('、'))),
+                                h(Text, { muted: true },
+                                    s.projects.find((p) => p.id === (m.targets[stage.id] || i.project))?.name,
+                                    " \u00B7",
+                                    ' ',
+                                    stage.independent === false ? '需求总管手工跟进' : stage.model || '继承模型',
+                                    " \u00B7",
+                                    ' ',
+                                    stage.write ? '可写 ' + stage.paths.join('、') : '只读'),
+                                stage.independent === false && (h(Stack, { gap: "xs" },
+                                    h(Text, { muted: true }, "\u8BF7\u5728\u539F\u9700\u6C42\u603B\u7BA1\u4F1A\u8BDD\u4E2D\u8DDF\u8FDB\u3002\u767B\u8BB0\u9636\u6BB5\u8BC1\u636E\u4E0D\u4F1A\u542F\u52A8 Worker\uFF0C\u4EA7\u54C1\u9A8C\u6536\u987B\u53E6\u884C\u767B\u8BB0\u3002"),
+                                    m.manager && button('打开原需求总管', () => request('open', target)),
+                                    manual ? (h(Text, null,
+                                        manual.at,
+                                        " \u00B7 ",
+                                        manual.evidence)) : (h(Stack, { gap: "xs" },
+                                        m.manual?.some((row) => row.stage === stage.id) && (h(Text, { tone: "warning" }, "\u65E7\u51ED\u8BC1\u5DF2\u5931\u6548\uFF0C\u8BF7\u6309\u5F53\u524D\u8303\u56F4\u91CD\u65B0\u6838\u5BF9\u3002")),
+                                        last && last.receipt.state !== 'done' && (h(Text, { tone: "warning" }, "\u8BF7\u5148\u6838\u5BF9\u539F Worker \u56DE\u6267\u3002\u539F\u4EFB\u52A1\u5931\u8D25\u65F6\u8BF7\u6062\u590D\u72EC\u7ACB\u6267\u884C\u5E76\u91CD\u8BD5\u3002")),
+                                        field('manual.' + t.id + '.' + stage.id, '手工阶段证据', '', '输入实际结果和可核对的证据位置', true),
+                                        button('预览登记完成', () => request('manualStage', {
+                                            ...target,
+                                            stage: stage.id,
+                                            evidence: value('manual.' + t.id + '.' + stage.id),
+                                        }), true, !m.manager ||
+                                            !!waiting.length ||
+                                            !!missing.length ||
+                                            !value('manual.' + t.id + '.' + stage.id).trim() ||
+                                            (!!last && last.receipt.state !== 'done') ||
+                                            s.pending.some((r) => r.job?.ticket === t.id)))))),
+                                h(Row, { wrap: true },
+                                    stage.independent !== false &&
+                                        (!last || ['done', 'failed'].includes(last.receipt.state)) &&
+                                        m.executor !== 'plugin' &&
+                                        !s.pending.some((row) => row.job?.ticket === t.id) &&
+                                        button(last
+                                            ? '交由总管' + (last.receipt.state === 'failed' ? '重试' : '接续')
+                                            : '交由需求总管派工', () => request('dispatch', {
+                                            ...target,
+                                            stage: stage.id,
+                                            viaManager: true,
+                                            follow: !!last,
+                                            environment: value('env'),
+                                            data: value('data'),
+                                            note: value('note'),
+                                        }), true, !m.manager || !!waiting.length || !!missing.length),
+                                    stage.independent !== false &&
+                                        m.executor !== 'manager' &&
+                                        !s.pending.some((row) => row.job?.ticket === t.id) &&
+                                        (!last || ['done', 'failed'].includes(last.receipt.state)) &&
+                                        button(last?.receipt.state === 'failed' ? '重试原任务' : last ? '接续阶段' : '启动阶段', () => request('dispatch', {
+                                            ...target,
+                                            stage: stage.id,
+                                            follow: !!last,
+                                            environment: value('env'),
+                                            data: value('data'),
+                                            note: value('note'),
+                                        }), false, !m.manager || !!waiting.length || !!missing.length),
+                                    last && button('进入会话', () => request('open', { ...target, job: last.id })),
+                                    last?.receipt.retained === true && h(Text, { muted: true }, "\u5BBF\u4E3B\u5DF2\u4FDD\u7559\u4F1A\u8BDD"),
+                                    last?.receipt.retained === false && h(Text, { muted: true }, "\u5BBF\u4E3B\u672A\u786E\u8BA4\u4FDD\u7559\u4F1A\u8BDD"),
+                                    last?.receipt.dispatch &&
+                                        button('回看记录', () => request('readWorker', { ...target, job: last.id })),
+                                    last?.receipt.state === 'done' &&
+                                        !last.result &&
+                                        button('补录证据', () => request('check', { ...target, job: last.id, result: value('result') }), false, !value('result')),
+                                    last &&
+                                        ['unknown', 'running'].includes(last.receipt.state) &&
+                                        button('核对回执', () => request('check', {
+                                            ...target,
+                                            job: last.id,
+                                            dispatch: value('dispatch'),
+                                            result: value('result'),
+                                        }))))));
+                    }),
                     field('dispatch', '补录待核对 Dispatch（可选）'),
                     field('result', '阶段回执证据（核对时保存）'),
                     typeof read(results).readWorker === 'string' && (h(CodeView, { code: String(read(results).readWorker), wrap: true })),
@@ -1716,7 +1825,7 @@ export function createPanels(host) {
                             job.slice(-12).map((j) => (h(Text, { key: j.id },
                                 j.stage.label,
                                 " \u00B7 ",
-                                stages[j.receipt.state],
+                                j.unverifiedSince ? '待核对' : stages[j.receipt.state],
                                 " \u00B7",
                                 ' ',
                                 j.receipt.retained ? '已保留' : '保留状态待核对',
@@ -1774,14 +1883,18 @@ export function createPanels(host) {
                     h(Collapsible, { title: "\u767B\u8BB0\u9A8C\u6536\u6216\u590D\u9A8C" },
                         h(Stack, null,
                             Object.entries(evidence).map(([k, l]) => field('ev.' + k, l, k === 'owner' ? t.owner : '')),
-                            field('inputs', '依赖版本 JSON', JSON.stringify(t.inputs)),
+                            h(Text, { muted: true },
+                                "\u5F53\u524D\u4EE3\u7801\u57FA\u7EBF \u00B7 ",
+                                t.inputs.code || '尚未登记',
+                                "\u3002\u6838\u5BF9\u5B9E\u6D4B\u57FA\u7EBF\u548C\u8D44\u6599\u4FEE\u8BA2\uFF0C\u65E7\u8BC1\u636E\u53EA\u5F52\u6863\u3002"),
+                            h(Collapsible, { title: "\u9A8C\u6536\u4F9D\u8D56\u7248\u672C", description: fieldsText(evidenceVersions(i, t)) || '无已登记依赖' }, field('inputs', '指定依赖版本 JSON', JSON.stringify(evidenceVersions(i, t)))),
                             field('eventId', '事件编号（新一轮可选填）'),
                             select('conclusion', '产品结论', Object.fromEntries(conclusions.map((x) => [x, x])), '未测'),
                             button('保存验收证据', () => request('accept', {
                                 ...target,
                                 ...(value('eventId') ? { eventId: value('eventId') } : {}),
                                 ...Object.fromEntries(Object.keys(evidence).map((k) => [k, value('ev.' + k, k === 'owner' ? t.owner : '')])),
-                                versions: JSON.parse(value('inputs', JSON.stringify(t.inputs))),
+                                versions: JSON.parse(value('inputs', JSON.stringify(evidenceVersions(i, t)))),
                                 result: value('conclusion', '未测'),
                             }), true))),
                     h(Collapsible, { title: "\u963B\u585E\u4E0E\u4EA4\u4ED8\u8BB0\u5F55" },
@@ -1801,7 +1914,7 @@ export function createPanels(host) {
                         "\u9A8C\u6536 \u00B7 ",
                         status(s, t)))),
             h(Collapsible, { title: "\u9700\u6C42\u8FDB\u5EA6\u62A5\u544A" },
-                h(Report, { template: values['report.ticket'], facts: ticketFacts(s, t) }))));
+                h(Report, { template: values['report.ticket'], facts: ticketFacts(s, t, progress) }))));
     }
     function Desk() {
         const { s, p, i, t, values } = here();
@@ -1812,32 +1925,30 @@ export function createPanels(host) {
         if (t)
             return h(Detail, null);
         const rows = s.ledger.tickets.filter((x) => x.iteration === i.id);
-        const accepted = rows.filter((r) => status(s, r) === '已验收').length;
-        const pending = rows.filter((r) => status(s, r) === '阻塞');
-        const focus = pending[0] || rows.find((r) => status(s, r) === '进行中') || rows.find((r) => status(s, r) === '未开始');
-        const percent = rows.length ? (accepted * 100) / rows.length : 0;
+        const map = new Map(rows.map((t) => [t.id, ticketProgress(s, t)]));
+        const lane = (r) => map.get(r.id).state;
+        const accepted = rows.filter((r) => lane(r) === '已验收').length;
+        const pending = rows.filter((r) => lane(r) === '阻塞');
+        const focus = pending[0] || rows.find((r) => lane(r) === '进行中') || rows.find((r) => lane(r) === '未开始');
+        const percent = acceptancePercent(accepted, rows.length);
         const page = Math.max(0, Math.min(Math.ceil(rows.length / 30) - 1, Number(value('page', '0'))));
-        function show(id) {
-            set(ticket, id);
-            set(draft, {});
-            set(results, {});
-            set(preview, null);
-            set(message, '');
-        }
+        const show = openTicket;
         const tree = rows.slice(page * 30, page * 30 + 30).map((r) => {
-            const state = status(s, r);
+            const state = lane(r);
             const children = s.assignments
                 .filter((job) => job.ticket === r.id)
                 .slice(-10)
                 .map((job) => ({
                 key: job.id,
                 label: job.stage.label,
-                description: stages[job.receipt.state],
-                icon: job.receipt.state === 'done'
-                    ? 'check'
-                    : job.receipt.state === 'running'
-                        ? 'activity'
-                        : 'warning',
+                description: job.unverifiedSince ? '待核对' : stages[job.receipt.state],
+                icon: job.unverifiedSince
+                    ? 'warning'
+                    : job.receipt.state === 'done'
+                        ? 'check'
+                        : job.receipt.state === 'running'
+                            ? 'activity'
+                            : 'warning',
             }));
             return {
                 key: r.id,
@@ -1880,7 +1991,7 @@ export function createPanels(host) {
                 h(Row, { wrap: true, gap: "sm" }, ['进行中', '阻塞', '未开始'].map((k) => (h(Text, { key: k, size: "sm", muted: true },
                     k,
                     " ",
-                    rows.filter((r) => status(s, r) === k).length))))),
+                    rows.filter((r) => lane(r) === k).length))))),
             focus ? (h(Box, { background: "muted", padding: "md", radius: "md", gap: "sm" },
                 h(Row, { justify: "between", wrap: true },
                     h(Text, { weight: "semibold" }, pending.length ? '待处理 · ' + pending.length : '下一步'),
@@ -1889,7 +2000,7 @@ export function createPanels(host) {
                     focus.externalId,
                     "\u3000",
                     shortTitle(focus.title)),
-                h(Text, { muted: true }, clip(nextStep(s, focus), 90)),
+                h(Text, { muted: true }, clip(map.get(focus.id).next, 90)),
                 h(Row, { wrap: true }, button(pending.length ? '处理阻塞' : '继续需求', () => show(focus.id), true)))) : rows.length ? (h(Row, { wrap: true },
                 h(Text, null, "\u5168\u90E8\u9700\u6C42\u5DF2\u9A8C\u6536"),
                 button('查看交付', () => show(rows[0].id), true))) : (h(EmptyState, { icon: "layers", title: "\u8FED\u4EE3\u4E2D\u8FD8\u6CA1\u6709\u9700\u6C42" }, button('登记需求', () => jump('迭代管理', 'manual'), true))),
@@ -1915,25 +2026,31 @@ export function createPanels(host) {
     function Panel() {
         if (read(wizard))
             return h(SetupPanel, null);
+        if (read(leaving))
+            return (h(Callout, { tone: "warning", title: "\u653E\u5F03\u672A\u4FDD\u5B58\u7684\u8F93\u5165\uFF1F" },
+                h(Stack, { gap: "sm" },
+                    h(Text, null, "\u7EE7\u7EED\u4F1A\u6E05\u9664\u672C\u9875\u8349\u7A3F\u3001\u67E5\u8BE2\u7ED3\u679C\u548C\u5F85\u786E\u8BA4\u9884\u89C8\u3002\u5DF2\u7ECF\u4FDD\u5B58\u7684\u8BB0\u5F55\u4E0D\u53D8\u3002"),
+                    h(Row, { wrap: true },
+                        button('继续编辑', () => finishNavigation(false)),
+                        button('放弃并继续', () => finishNavigation(true), true)))));
         const s = read(snapshot), name = read(tab), pending = read(preview), current = s.projects.find((p) => p.id === s.selected);
         const compact = read(ticketOnly);
         const Page = [Desk, Projects, Iterations, Roles, Workflow, Reports, Preferences][pages.indexOf(name)] || Desk;
         const settings = ['偏好设置', '智能体与角色', '输出模板'].includes(name);
         const active = settings ? '偏好设置' : name === '项目管理' ? '工作台' : name;
         function go(next) {
-            if (next === '工作台')
-                set(ticket, '');
-            jump(next);
+            guardNavigation(() => {
+                if (next === '工作台')
+                    set(ticket, '');
+                jump(next);
+            });
         }
         return (h(Stack, { gap: "sm" },
             !compact && (h(Row, { justify: "between", gap: "xs", wrap: true },
                 h(Button, { icon: "folder", size: "sm", variant: "ghost", tooltip: current?.name || '项目管理', onPress: () => go(name === '项目管理' ? '工作台' : '项目管理') }, current ? clip(current.name, 13) : '项目管理'),
                 h(Row, { gap: "xs" },
                     current && icon('next', '切换项目', () => go('项目管理')),
-                    icon('refresh', '刷新数据', () => {
-                        set(draft, {});
-                        return request('read');
-                    })))),
+                    icon('refresh', '刷新数据', refreshForm)))),
             !compact && (h(Tabs, { label: "\u529F\u80FD\u5BFC\u822A", value: active, onChange: go },
                 h(Tab, { value: "\u5DE5\u4F5C\u53F0", label: "\u6982\u89C8" }),
                 h(Tab, { value: "\u8FED\u4EE3\u7BA1\u7406", label: "\u8FED\u4EE3" }),
@@ -1944,8 +2061,8 @@ export function createPanels(host) {
                 h(Stack, { gap: "xs" },
                     h(Text, null, read(error)),
                     h(Row, { wrap: true },
-                        button('重新读取', () => request('read')),
-                        !compact && button('前往恢复', () => jump('偏好设置', 'recovery')))))),
+                        button('重新读取', refreshForm),
+                        !compact && button('前往恢复', () => guardNavigation(() => jump('偏好设置', 'recovery'))))))),
             !!read(message) && (h(Text, { muted: true, size: "xs" }, read(message))),
             pending ? (h(Stack, null,
                 h(Heading, { level: 2 }, "\u6838\u5BF9\u672C\u6B21\u53D8\u66F4"),
@@ -1959,7 +2076,7 @@ export function createPanels(host) {
                     ['输出模板', '模板'],
                     ['偏好设置', '偏好'],
                 ].map(([id, label]) => (h(Button, { key: id, size: "sm", variant: name === id ? 'outline' : 'ghost', tone: name === id ? 'accent' : 'neutral', onPress: () => go(id) }, label))))),
-                !compact && s.pending.some((row) => !row.viaManager) && (h(Callout, { tone: "warning", title: "\u6709\u5F85\u6838\u5BF9\u7684\u5BBF\u4E3B\u52A8\u4F5C" }, button('核对原记录', () => jump('偏好设置', 'recovery')))),
+                !compact && s.pending.some((row) => !row.viaManager) && (h(Callout, { tone: "warning", title: "\u6709\u5F85\u6838\u5BF9\u7684\u5BBF\u4E3B\u52A8\u4F5C" }, button('核对原记录', () => guardNavigation(() => jump('偏好设置', 'recovery'))))),
                 s.pending
                     .filter((row) => row.viaManager &&
                     row.job?.iteration === s.current &&

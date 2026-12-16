@@ -88,8 +88,9 @@ export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native, 
     revision = s.revision
     if (previous >= 0) orca.panels.post('changed', { revision })
     const rows = s.ledger.tickets.filter((t) => t.iteration === s.current)
-    const accepted = rows.filter((t) => status(s, t) === '已验收').length
-    const blocked = rows.filter((t) => status(s, t) === '阻塞').length
+    const states = rows.map((t) => status(s, t))
+    const accepted = states.filter((state) => state === '已验收').length
+    const blocked = states.filter((state) => state === '阻塞').length
     const version = s.iterations.find((i) => i.id === s.current)?.version || 'SprintKit'
     await orca.host
       .call('statusBar.update', {

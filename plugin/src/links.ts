@@ -1,7 +1,7 @@
 import type { ReferenceLink, Ticket, RecordMap } from './domain.ts'
 import type { Snapshot, Iteration } from './state.ts'
 import { ensure, plain, str } from './settings.ts'
-import { deliver } from './delivery.ts'
+import { linkInput } from './delivery.ts'
 
 export const kinds: RecordMap = {
   galaxia: 'Galaxia 个人任务',
@@ -68,20 +68,49 @@ export function handoffLinks(i: Iteration, t?: Ticket) {
   }))
 }
 const token = (r: ReferenceLink) => r.id + '@' + r.revision
-export function syncInputs(s: Snapshot, i: Iteration, t: Ticket) {
+const assignmentKinds = ['galaxia', 'yuque', 'assignment']
+export const isAssignment = (kind: string) => assignmentKinds.includes(kind)
+export function assignmentKeys(i: Iteration, t: Ticket) {
+  return new Set([
+    ...assignmentKinds,
+    ...allLinks(i, t)
+      .filter((x) => isAssignment(x.kind))
+      .map((x) => 'ref.' + x.id),
+  ])
+}
+/** 分工入口不代表产品验收版本。手动填写的具体依赖仍可单独保留。 */
+export function evidenceVersions(i: Iteration, t: Ticket) {
+  const ignore = assignmentKeys(i, t)
+  return Object.fromEntries(Object.entries(t.inputs).filter(([k]) => !ignore.has(k)))
+}
+export function syncInputs(_s: Snapshot, i: Iteration, t: Ticket) {
   const links = allLinks(i, t)
   for (const r of links) {
     if (r.id.startsWith('legacy-') && r.revision === 1 && !t.links?.some((x) => x.id === r.id)) continue
     const revision = token(r)
     const key = 'ref.' + r.id
-    if (t.inputs[key] !== revision) deliver(s.ledger, i.id, 'link', { ticket: t.id, key, value: revision })
+    if (t.inputs[key] !== revision) {
+      const covered = t.criteria.some(
+        (c) =>
+          Object.hasOwn(c.versions, key) ||
+          (c.versions[r.kind] && c.versions[r.kind] === 'ref:' + t.inputs[key]),
+      )
+      if (
+        !covered &&
+        ['prd', 'design', 'document', 'contract'].includes(r.kind) &&
+        t.criteria.some((c) => c.result === '已验收' && !c.review) &&
+        !t.pendingMaterials?.includes(r.id)
+      )
+        (t.pendingMaterials ??= []).push(r.id)
+      linkInput(t, key, revision, r.kind)
+    }
     const primary = links.filter((x) => x.kind === r.kind).at(-1)
     if (
       primary === r &&
       (!t.inputs[r.kind] || t.inputs[r.kind].startsWith('ref:') || r.id.startsWith('legacy-')) &&
       t.inputs[r.kind] !== 'ref:' + revision
     )
-      deliver(s.ledger, i.id, 'link', { ticket: t.id, key: r.kind, value: 'ref:' + revision })
+      linkInput(t, r.kind, 'ref:' + revision, r.kind)
   }
 }
 export function changeLinks(s: Snapshot, i: Iteration, t: Ticket | undefined, items: unknown) {
@@ -115,6 +144,7 @@ export function changeLinks(s: Snapshot, i: Iteration, t: Ticket | undefined, it
       links.splice(links.indexOf(old), 1)
       ;(owner.removedLinks ??= []).push(id)
       for (const row of t ? [t] : s.ledger.tickets.filter((x) => x.iteration === i.id)) {
+        if (row.pendingMaterials) row.pendingMaterials = row.pendingMaterials.filter((x) => x !== id)
         const keys = ['ref.' + id]
         if (
           row.inputs[old.kind] === 'ref:' + token(old) ||
@@ -123,7 +153,7 @@ export function changeLinks(s: Snapshot, i: Iteration, t: Ticket | undefined, it
           keys.push(old.kind)
         for (const key of keys)
           if (Object.hasOwn(row.inputs, key)) {
-            deliver(s.ledger, i.id, 'link', { ticket: row.id, key, value: '已撤回' })
+            linkInput(row, key, '已撤回', old.kind)
             delete row.inputs[key]
           }
       }

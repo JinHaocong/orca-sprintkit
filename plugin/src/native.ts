@@ -932,6 +932,7 @@ export class Native {
     return next
   }
 
+  /** send 只给原 Dispatch 追加说明。模型与强度沿用原会话，不能转成新派工的启动参数。 */
   async follow(input: Start, previous: Receipt): Promise<Receipt> {
     validate(input)
     const run = identifier(previous.run, '原 Run')

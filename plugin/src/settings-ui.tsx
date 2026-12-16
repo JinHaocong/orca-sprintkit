@@ -25,6 +25,7 @@ import { projectBot } from './setup.ts'
 import { startWizard } from './wizard-ui.tsx'
 import {
   stage,
+  resetStage,
   stageLabels,
   names,
   nameLabels,
@@ -277,7 +278,17 @@ function dependencyGraph(stages: Stage[], editor: OrcaNode) {
 }
 export function Workflow() {
   const { control, level, scope, values, sources, save } = layer(),
-    { s } = here()
+    { s, p, i, t } = here()
+  const local =
+    level === 'personal'
+      ? s.personal
+      : level === 'project'
+        ? p?.config
+        : level === 'iteration'
+          ? i?.config
+          : t
+            ? s.management[t.id].config
+            : undefined
   const stages = values.stages as Stage[]
   const current = stages.find((x) => x.id === value('stage')) || stages[0]
   const prefix = level + current.id + '.'
@@ -363,7 +374,7 @@ export function Workflow() {
     const changed = [...stages]
     changed.splice(index, 1)
     changed.splice(index + by, 0, current)
-    return save({ stages: changed })
+    return save({ stageOrder: changed.map((row) => row.id) })
   }
   const input = (key: string) => fields[Object.keys(stageLabels).indexOf(key)]
   const editor = (
@@ -423,13 +434,7 @@ export function Workflow() {
             ),
           true,
         )}
-        {button('恢复本角色覆盖', () =>
-          save(
-            Object.fromEntries(
-              Object.keys(stageLabels).map((key) => ['role.' + current.id + '.' + key, null]),
-            ),
-          ),
-        )}
+        {button('恢复本角色覆盖', () => save(resetStage(local ?? {}, current.id)))}
         {button('恢复阶段列表继承', () => save({ stages: null }))}
       </Row>
     </Box>
@@ -685,7 +690,7 @@ export function Reports() {
 export function Preferences() {
   const { s } = here(),
     { control, values, save, sources, scope, level } = layer()
-  const bundle = read(results).export
+  const bundle = read(results).export as { omitted?: string[] } | undefined
   const otherVersions = (intent: SharedIntent) =>
     ((read(results).versions as Workspace[] | undefined) || []).filter(
       (w) => w.projectId === intent.repoId && w.path === intent.root && !intent.before.includes(w.id),
@@ -742,9 +747,14 @@ export function Preferences() {
       </Collapsible>
       <Collapsible title="跨项目迁移" description="导入与导出可移植预设">
         <Stack>
-          {button('生成可移植预设', () => request('export', { ...scope, level }))}
+          {button('生成可移植预设', () => request('export', { ...scope, level, sanitize: true }))}
           {!!bundle && (
             <Stack>
+              <Text muted>
+                {bundle.omitted?.length
+                  ? '已移除或替换以下敏感内容，请核对后分享。' + bundle.omitted.join('、')
+                  : '分享前请核对自定义提示词和路径。'}
+              </Text>
               <CodeView code={JSON.stringify(bundle, null, 2).slice(0, 15000)} wrap />
               {button('另存 JSON', () =>
                 files.saveAs({
@@ -770,7 +780,9 @@ export function Preferences() {
       >
         <Stack>
           <Text>MCP · {s.bridge ? '本机桥接已开启，客户端需单独核实' : '已关闭'}</Text>
-          <Text muted>插件自动登记服务。到「配置中心 → 偏好设置 → 本机 MCP」核对注册、桥接和客户端状态。</Text>
+          <Text muted>
+            插件自动登记服务。到「配置中心 → 偏好设置 → 本机 MCP」核对注册、桥接和客户端状态。
+          </Text>
           {button(s.bridge ? '关闭 MCP' : '开启本机 MCP', () => request('bridge', { enabled: !s.bridge }))}
           {s.bridge && s.current && (
             <Stack>
@@ -800,7 +812,13 @@ export function Preferences() {
                 {field(item.key, '已核对的宿主结果和依据')}
                 {item.key.startsWith('share/') &&
                   field('delivery.' + item.key, '原消息请求 ID（核实成功后免重送）')}
-                {item.job && !item.viaManager && field('original.' + item.key, '原始 Dispatch ID')}
+                {item.runOnly && (
+                  <Text>原 Run · {item.job?.receipt.run}。仅在核实没有任务后解除占位，保留原编号。</Text>
+                )}
+                {item.job &&
+                  !item.runOnly &&
+                  !item.viaManager &&
+                  field('original.' + item.key, '原始 Dispatch ID')}
                 {item.viaManager && (
                   <Text>请切回原迭代，点击「核对总管回执」。未取得回复或投递超时不代表未派发。</Text>
                 )}

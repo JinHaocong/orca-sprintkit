@@ -259,7 +259,7 @@ test('RC2 完整故事：独立版本目录、总管交接、分组、按需派�
     const dispatched = await x.apply('dispatch', {
       ticket,
       stage,
-      ...(route ? { follow: true, criterion: 'A03', route } : {}),
+      ...(route === 'refresh' ? { follow: true } : route ? { follow: true, criterion: 'A03', route } : {}),
     })
     const job = dispatched.state.assignments.at(-1)!
     assert.equal(job.manager, s.management[ticket].manager)
@@ -285,6 +285,8 @@ test('RC2 完整故事：独立版本目录、总管交接、分组、按需派�
   await x.apply('accept', { ...evidence, result: '失败' })
   await finish('frontend', 'implement')
   await x.apply('link', { ticket, key: 'code', value: 'B2' })
+  await assert.rejects(() => finish('verify', 'verify'), /joint/)
+  await finish('joint', 'refresh')
   await finish('verify', 'verify')
   await x.apply('accept', {
     ...evidence,
@@ -295,7 +297,7 @@ test('RC2 完整故事：独立版本目录、总管交接、分组、按需派�
   })
   assert.deepEqual(
     x.calls.filter((c) => c[0] === 'orchestration' && c[1] === 'send').map((c) => c[c.indexOf('--to') + 1]),
-    ['dispatch:d4', 'dispatch:d6'],
+    ['dispatch:d4', 'dispatch:d5', 'dispatch:d6'],
   )
   const done = await x.tick()
   assert.equal(x.calls.filter((c) => c[1] === 'run-create').length, 1)

@@ -16,9 +16,9 @@ import { planSetup, planOffer, planBot, proposal } from './onboarding.ts'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import type { Args, RecordMap, Template } from './domain.ts'
-import { deliver } from './delivery.ts'
+import { deliver, reopenAfterWork } from './delivery.ts'
 import { render, reportView } from './reports.ts'
-import { iterationFacts, ticketFacts, tick } from './activity.ts'
+import { iterationFacts, ticketFacts, ticketProgress, tick } from './activity.ts'
 import { Native, ManagerRequired } from './native.ts'
 import { managerBrief, managerSpec } from './manager-route.ts'
 import { scan, detect } from './probe.ts'
@@ -47,7 +47,7 @@ import {
   type Command,
   type Snapshot,
 } from './state.ts'
-import { hash, Repository, type Store } from './store.ts'
+import { hash, Repository, checkConfiguration, type Store } from './store.ts'
 import { validateCommand } from './validate.ts'
 import {
   initialize,
@@ -61,7 +61,7 @@ import { attachVersion, resolveWorkspace, sharedId, versions } from './versions.
 import { recoverVersion } from './shared.ts'
 import { folderIdentity } from './folder-cli.ts'
 import { registrationId } from './identity.ts'
-import { changeLinks, syncInputs, address } from './links.ts'
+import { changeLinks, syncInputs, address, allLinks, assignmentKeys } from './links.ts'
 import { directory, skillFolder, projectManifest, importManifest, batch } from './manifest.ts'
 
 export interface Services {
@@ -224,15 +224,34 @@ export class Core {
   private async reconcile(s: Snapshot, job: Assignment, at: Date) {
     const old = job.receipt
     if (!old.dispatch) return false
-    const next = await this.native.check(old.dispatch, job.workspace)
-    if (next.dispatch !== old.dispatch || next.task !== old.task || next.run !== old.run) return false
+    // 核对失败保留原派工 ID 和最后可信回执。仅在转换时写入，避免反复打断编辑。
+    const next = await this.native.check(old.dispatch, job.workspace).catch(() => undefined)
     if (
+      !next ||
+      next.state === 'unknown' ||
+      next.dispatch !== old.dispatch ||
+      next.task !== old.task ||
+      next.run !== old.run ||
+      (!!old.session && !!next.session && old.session !== next.session)
+    ) {
+      if (!job.unverifiedSince) {
+        job.unverifiedSince = at.toISOString()
+        await this.repo.save(s, 'check', job.ticket, job.stage.label + ' · 回执待核对，保留原派工')
+        if (context(s, { ticket: job.ticket }).values.notifications)
+          await this.host.notify(job.stage.label + ' 无法确认执行状态，请核对原回执').catch(() => {})
+      }
+      return false
+    }
+    if (
+      !job.unverifiedSince &&
       old.state === next.state &&
       old.retained === next.retained &&
       (!next.session || old.session === next.session)
     )
       return true
     attach(s, job, { ...next, session: next.session || old.session })
+    delete job.unverifiedSince
+    job.lastCheckedAt = at.toISOString()
     if (!active(job)) this.archiveStage(s, job, at)
     await this.repo.save(s, 'check', job.ticket, job.stage.label + ' · ' + next.state)
     if (['failed', 'unknown'].includes(next.state) && context(s, { ticket: job.ticket }).values.notifications)
@@ -262,6 +281,15 @@ export class Core {
         try {
           ensure(m.automation === grant(s, ticket), '范围、输入或配置已变化，请重新授权')
           if (s.pending.some((row) => row.job?.ticket === ticket)) continue
+          if (s.assignments.some((j) => j.ticket === ticket && j.unverifiedSince)) continue
+          const row = find(s.ledger.tickets, ticket, '需求')
+          const progress = ticketProgress(s, row)
+          if (
+            progress.state === '已验收' ||
+            progress.rows.some((x) => x.needsReview) ||
+            row.pendingMaterials?.length
+          )
+            continue
           ensure(
             !pipeline(s, { ticket }).some(
               (x) => x.last && ['failed', 'unknown'].includes(x.last.receipt.state),
@@ -345,6 +373,7 @@ export class Core {
           ensure(p && i && (a.iteration || a.ticket) && !a.once && !a.level, '请指定迭代或需求编号')
           const actor = t ? s.management[t.id] : i
           const jobs = s.assignments.filter((j) => j.ticket === t?.id)
+          const progress = t && ticketProgress(s, t)
           const pending = s.pending
             .filter(
               (x) =>
@@ -377,11 +406,17 @@ export class Core {
               ? {
                   ticket: t.id,
                   scope: t.scope,
+                  progress: progress?.state,
+                  step: clean(progress!.step),
+                  next: clean(progress!.next),
+                  contractConfirmed: !!t.confirmedContract && t.confirmedContract === t.inputs.contract,
                   inputs: Object.fromEntries(Object.entries(t.inputs).filter(([, v]) => !v.includes('://'))),
                   jobs: jobs.map((j) => ({
                     job: j.id,
                     stage: j.stage.id,
-                    status: j.receipt.state,
+                    status: j.unverifiedSince ? 'unknown' : j.receipt.state,
+                    lastCheckedAt: j.lastCheckedAt,
+                    unverifiedSince: j.unverifiedSince,
                     retained: j.receipt.retained,
                   })),
                 }
@@ -423,7 +458,7 @@ export class Core {
           return this.native.readWorker(job.receipt.dispatch)
         }
         case 'export':
-          return portable(values)
+          return portable(values, a.sanitize === true)
         case 'report': {
           ensure(i, '请先选择迭代')
           const facts = a.facts ? textMap(a.facts) : t ? ticketFacts(s, t) : iterationFacts(s, i.id)
@@ -452,17 +487,48 @@ export class Core {
       pendingOrder: Snapshot['pending'][number]['order'],
       after: undefined | (() => Promise<void>),
       pendingJob: Assignment | undefined
-    if (['authorizeRoles', 'bridge', 'trust', 'restore', 'recover', 'automate', 'queue'].includes(op))
+    if (
+      [
+        'confirmContract',
+        'reviewImpact',
+        'authorizeRoles',
+        'bridge',
+        'trust',
+        'restore',
+        'recover',
+        'automate',
+        'queue',
+      ].includes(op)
+    )
       ensure(origin === 'panel', '此操作需要在面板中确认')
     if (operations.includes(op) || op === 'file') {
       ensure(i, '请选择迭代')
+      if (op === 'accept' && t && a.result === '已验收') {
+        ensure(!t.pendingMaterials?.length, '新增资料影响尚未确认，请先在需求详情核对')
+        ensure(
+          !s.pending.some((x) => x.job?.ticket === t.id) &&
+            !s.assignments.some((x) => x.ticket === t.id && active(x)),
+          '仍有执行或派工待核对，请先收取回执',
+        )
+        ensure(
+          !pipeline(s, { ticket: t.id }).some((x) => x.last?.receipt.state === 'failed' || x.needsReview),
+          '阶段失败或结论待复核，暂不能登记通过',
+        )
+      }
       const before = hash(s.ledger)
       const file = op === 'file' ? await loadSource(a.path) : null
       if (op === 'import' && a.version !== undefined)
         ensure(a.version === i.version, '来源版本与所选迭代不匹配')
       data = file
         ? deliver(s.ledger, i.id, 'import', { ...file.payload, version: i.version })
-        : deliver(s.ledger, i.id, op, op === 'import' ? { ...a, version: i.version } : a)
+        : deliver(
+            s.ledger,
+            i.id,
+            op,
+            op === 'import' ? { ...a, version: i.version } : a,
+            op === 'accept' && t ? assignmentKeys(i, t) : undefined,
+          )
+      if (op === 'scope') checkConfiguration(original, s)
       for (const row of s.ledger.tickets) {
         management(s, row)
         if (row.iteration === i.id && ['import', 'file'].includes(op)) syncInputs(s, i, row)
@@ -481,6 +547,18 @@ export class Core {
         )[op] +
         ' ' +
         (t ? short(t.title) : i.version)
+      if (op === 'accept' && t) {
+        detail +=
+          ' · ' +
+          short(String(a.id)) +
+          ' · 证据基线 ' +
+          short(String(a.baseline)) +
+          ' · 当前基线 ' +
+          (t.inputs.code ? short(t.inputs.code) : '未登记') +
+          ((data as Args)?.stale
+            ? '。依赖或基线不符，仅保存为历史证据，不改变当前验收及返工。'
+            : ' · ' + String(a.result))
+      }
       proof = hash([data, file?.digest, s.ledger])
       if (before === hash(s.ledger)) return { state: s, data }
       if (
@@ -590,6 +668,45 @@ export class Core {
             await this.repo.save(s, 'materialReceipt', target, '单条资料已投递')
             data = '已向对应总管交接这一版资料。'
           }
+          break
+        }
+        case 'confirmContract': {
+          ensure(
+            t && i && a.ticket === t.id && !a.once && t.inputs.contract && a.version === t.inputs.contract,
+            '当前契约版本已变化，请重新核对',
+          )
+          const ref = allLinks(i, t).find(
+            (x) => x.kind === 'contract' && 'ref:' + x.id + '@' + x.revision === a.version,
+          )
+          ensure(!t.inputs.contract.startsWith('ref:') || ref, '原契约引用失效')
+          t.confirmedContract = t.inputs.contract
+          detail =
+            '确认「' +
+            short(t.title) +
+            '」的接口契约已稳定 · ' +
+            (ref ? short(ref.name) + ' 第 ' + ref.revision + ' 版' : short(t.inputs.contract)) +
+            '。仅供并行校验，不自动派发。'
+          proof = hash([t.id, t.inputs.contract, ref])
+          break
+        }
+        case 'reviewImpact': {
+          ensure(
+            t && i && !a.once && a.ticket === t.id && typeof a.affected === 'boolean',
+            '请选择原需求并明确影响',
+          )
+          const id = str(a.id, '资料编号')
+          const material = allLinks(i, t).find((x) => x.id === id)
+          ensure(material && t.pendingMaterials?.includes(id), '资料已核对或已撤回')
+          t.pendingMaterials = (t.pendingMaterials || []).filter((x) => x !== id)
+          if (a.affected) reopenAfterWork(t, material.name + ' 影响原验收')
+          detail =
+            '新增资料「' +
+            short(material.name) +
+            '」 · ' +
+            short(t.title) +
+            (a.affected ? ' · 需要复验，保留原证据' : ' · 确认与本需求验收无关，保留当前结论')
+          proof = hash([material, t.id, t.criteria])
+          t.changes.push(detail)
           break
         }
         case 'references': {
@@ -1053,6 +1170,9 @@ export class Core {
           }
           const provider = find(s.projects, a.provider ?? map.backend ?? i!.project, '契约提供方')
           ensure(provider.enabled, '契约提供方已停用')
+          const prior = s.management[t.id]
+          if (provider.id !== (prior.provider || prior.targets.backend || i!.project))
+            delete t.confirmedContract
           s.management[t.id].targets = map
           s.management[t.id].provider = provider.id
           detail =
@@ -1150,7 +1270,7 @@ export class Core {
           const w = await resolveWorkspace(s, p!, i, i.workspace, env)
           ensure(selector(w) === i.selector, '工作区映射失效，请先核对')
           await this.native.show(s.management[t.id].manager, i.workspace)
-          const { job, start, run, mode } = await prepare(s, a, this.native)
+          const { job, start, run, mode, modelHint } = await prepare(s, a, this.native)
           pendingJob = job
           hostKey = 'dispatch/' + job.ticket + '/' + job.stage.id
           const m = s.management[t.id]
@@ -1168,6 +1288,9 @@ export class Core {
             job.instructions,
             job.scope,
             job.materialKeys,
+            job.confirmedContract,
+            job.parentResults,
+            modelHint,
           ])
           detail = [
             mode + ' · ' + job.stage.label + ' · ' + short(t.title),
@@ -1177,6 +1300,7 @@ export class Core {
               (job.stage.write ? '仅写入 ' + job.stage.paths.join('、') : '只读') +
               ' · ' +
               (start.keep ? '保留会话' : '自动释放'),
+            modelHint,
             clean(job.stage.prompt),
             a.note ? '补充 ' + clean(String(a.note)) : '',
             '不切分支，不提交或发布。可能消耗模型额度。',
@@ -1241,6 +1365,25 @@ export class Core {
               }
               throw error
             })
+            // run-create 返回了编号但未进入 worker-start。保留占位，显式核实后再复用。
+            if (
+              !m.run &&
+              !job.previous &&
+              receipt.run &&
+              !receipt.task &&
+              !receipt.dispatch &&
+              receipt.state === 'unknown'
+            ) {
+              const item = s.pending.find((x) => x.key === hostKey)!
+              item.job!.receipt = receipt
+              item.runOnly = true
+              item.action = '核对未派工的 Run'
+              item.detail =
+                job.stage.label + ' · 只取得 Run 编号，尚未确认派工。核对原 Run 后继续，勿重复提交。'
+              detail = item.detail
+              data = detail
+              return
+            }
             attach(s, job, receipt)
             m.executor = 'plugin'
             s.assignments.push(job)
@@ -1314,7 +1457,14 @@ export class Core {
           )
           if (!result.session) result.session = job.receipt.session
           if (!result.run) result.run = job.receipt.run
+          if (job.receipt.run) ensure(job.receipt.run === result.run, '原 Run 不匹配')
+          if (job.receipt.session && result.session)
+            ensure(job.receipt.session === result.session, '原会话不匹配')
           attach(s, job, result)
+          if (result.state !== 'unknown') {
+            delete job.unverifiedSince
+            job.lastCheckedAt = new Date().toISOString()
+          }
           data = job.receipt
           detail = '核对 ' + job.stage.label + ' · ' + result.state
           proof = hash(result)
@@ -1350,12 +1500,44 @@ export class Core {
           }
           break
         case 'restore':
+          proof = await this.repo.previewRestore(a.key === 'previous' ? 'previous' : 'backup')
           detail = '从' + (a.key === 'previous' ? '上一修订' : '手工备份') + '恢复配置，保留派工与验收历史'
           break
         case 'recover': {
           const item = s.pending.find((x) => x.key === a.key)
           ensure(item, '无待核对操作')
           ensure(a.verified === true, '请先核对 Orca 宿主的实际结果')
+          if (item.runOnly) {
+            const job = item.job
+            ensure(
+              job && !item.viaManager && a.absent === true && !a.dispatch,
+              '请先核对原 Run 并确认未派出任务',
+            )
+            const original = find(s.iterations, job.iteration, '原版本')
+            const owner = s.management[job.ticket]
+            const run = str(job.receipt.run, '原 Run')
+            ensure(
+              !owner.run &&
+                owner.manager === job.manager &&
+                original.workspace === job.workspace &&
+                !Object.values(s.management).some((x) => x.run === run),
+              '原 Run 或总管归属已变化',
+            )
+            await resolveWorkspace(
+              s,
+              find(s.projects, original.project, '原项目'),
+              original,
+              job.workspace,
+              env,
+            )
+            await this.native.show(job.manager, job.workspace)
+            ensure((await this.native.runTasks(run)).length === 0, '原 Run 已有任务，保留占位，请核对原派工')
+            proof = hash([run, job.id, job.workspace, job.manager])
+            owner.run = run
+            owner.executor = 'plugin'
+            detail = '核实原 Run ' + run + ' 为空。沿用该 Run，解除占位，不自动派工。'
+            owner.automation = ''
+          }
           if (item.material) {
             const row = item.material
             const original = find(s.iterations, row.iteration, '原迭代')
@@ -1474,7 +1656,7 @@ export class Core {
     ensure(this.previews.get(confirm) === signature, '预览内容已变化，请重新核对')
     this.previews.delete(confirm)
     if (op === 'restore')
-      return { state: await this.repo.restore(a.key === 'previous' ? 'previous' : 'backup') }
+      return { state: await this.repo.restore(a.key === 'previous' ? 'previous' : 'backup', proof) }
     if (hostKey) {
       s.pending.push({
         key: hostKey,
@@ -1486,7 +1668,7 @@ export class Core {
       await this.repo.save(s, 'pending', target, '等待宿主确认 ' + op)
     }
     await after?.()
-    if (hostKey && !a.viaManager) s.pending = s.pending.filter((x) => x.key !== hostKey)
+    if (hostKey && !a.viaManager) s.pending = s.pending.filter((x) => x.key !== hostKey || x.runOnly)
     await this.repo.save(s, op, target, detail)
     if (values.notifications && t && (op === 'block' || op === 'accept') && Object.keys(t.blocks).length) {
       await this.host.notify(t.title + ' · ' + ticketFacts(s, t).next).catch(() => {})

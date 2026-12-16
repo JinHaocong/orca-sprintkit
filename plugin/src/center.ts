@@ -7,7 +7,7 @@ import { mcpChange, mcpMonitor, paintMcp } from './center-mcp.ts'
 import { header, hierarchy, prefsPage, scopeOptions, tabList, workflow, type Tab } from './center-view.ts'
 import { durations, patchLayer, type Scope, type CenterView, type Edit, type Side } from './center-model.ts'
 import { btn, esc, listen, opts, svg } from './center-ui.ts'
-import { graph, resolve, stage, stageLabels, type Stage } from './settings.ts'
+import { clearStageFields, graph, resetStage, resolve, stage, stageLabels, type Stage } from './settings.ts'
 import type { Args, Catalog } from './domain.ts'
 
 export function mountCenter(container: HTMLElement) {
@@ -85,8 +85,7 @@ export function mountCenter(container: HTMLElement) {
   }
   function change(patch: Args) {
     if (pending || stale) throw Error('请先完成当前操作或刷新配置')
-    if (Object.hasOwn(patch, 'stages'))
-      for (const key of Object.keys(draft)) if (key.startsWith('role.')) delete draft[key]
+    if (Object.hasOwn(patch, 'stages')) clearStageFields(draft)
     Object.assign(draft, patch)
     editVersion++
     indicators()
@@ -105,6 +104,11 @@ export function mountCenter(container: HTMLElement) {
   }
   function restore(keys: string[]) {
     update(Object.fromEntries(keys.map((k) => [k, null])))
+  }
+  function inheritStage(id: string) {
+    const inherited = resolve(view.layers.slice(0, -1)).values.stages as Stage[]
+    if (!inherited.some((row) => row.id === id)) throw Error('此阶段由当前范围创建，上级没有相同 ID 的阶段')
+    update(resetStage(patchLayer(view.layers, draft).at(-1)!.values, id))
   }
   function pop(title: string, body: string, apply?: () => unknown, label = '确认应用') {
     if (dialog.open) dialog.close()
@@ -253,13 +257,26 @@ export function mountCenter(container: HTMLElement) {
     if (op === 'import') return applyPreset({ bundle })
     if (dirty()) throw Error('请先保存或放弃当前草稿')
     const target = view
-    const result = await request('export')
+    const result = await request('export', { sanitize: true })
     if (target !== view) throw Error('作用范围已变化')
+    const removed = (result.data as { omitted?: string[] }).omitted || []
+    const info = removed.length
+      ? '已移除或替换可能含有私人信息的内容。请在分享前核对以下字段。'
+      : '未发现常见敏感信息，分享前请复核自定义提示词和路径。'
     pop(
       '导出当前配置',
-      '<p>' + esc(hierarchy(view).title) + ' · 仅导出已保存的配置。分享前请复核自定义提示词和路径。</p>',
+      '<p>' +
+        esc(hierarchy(view).title) +
+        ' · 仅导出已保存的配置。</p><p>' +
+        info +
+        '</p>' +
+        (removed.length ? '<pre>' + esc(removed.join('、')) + '</pre>' : '') +
+        '<details><summary>查看将要导出的内容</summary><pre>' +
+        esc(JSON.stringify(result.data, null, 2)) +
+        '</pre></details>',
       async () => {
         if (!orca.files) throw Error('当前环境不支持另存为')
+        if (target !== view || stale || dirty()) throw Error('配置已变化，请重新预览导出')
         const res = await orca.files.saveAs({
           suggestedName: 'sprintkit.json',
           mimeType: 'application/json',
@@ -464,17 +481,8 @@ export function mountCenter(container: HTMLElement) {
     switch (x.action) {
       case 'rules':
         return editStage(s)
-      case 'reset': {
-        const inherited = resolve(view.layers.slice(0, -1)).values.stages as Stage[]
-        const parent = inherited.find((x) => x.id === s.id)
-        if (!parent) throw Error('此阶段由当前范围创建，没有可继承的同名阶段')
-        if (patchLayer(view.layers, draft).at(-1)?.values.stages) {
-          const rows = stages().map((x) => (x.id === s.id ? structuredClone(parent) : x))
-          graph(rows)
-          return update({ stages: rows })
-        }
-        return restore(Object.keys(stageLabels).map((k) => 'role.' + s.id + '.' + k))
-      }
+      case 'reset':
+        return inheritStage(s.id)
       case 'discover':
         return discover()
       case 'patch':
@@ -547,7 +555,7 @@ export function mountCenter(container: HTMLElement) {
     if (tab === 'flow') {
       const local = patchLayer(view.layers, draft).at(-1)!.values
       const reset = Object.keys(local).some(
-        (k) => k === 'workflow' || k === 'stages' || k.startsWith('role.'),
+        (k) => k === 'workflow' || k === 'stages' || k === 'stageOrder' || k.startsWith('role.'),
       )
       root.insertAdjacentHTML('beforeend', workflow(view, values, list, menu, reset))
       const canvas = root.querySelector<HTMLElement>('#graph')!
@@ -573,7 +581,7 @@ export function mountCenter(container: HTMLElement) {
               ),
             )
             if (Object.keys(fields).length) update(fields)
-          } else update({ stages: rows })
+          } else update({ stageOrder: rows.map((row) => row.id) })
         },
         say,
         (id) => guard(() => deleteStage(id)),
@@ -588,6 +596,7 @@ export function mountCenter(container: HTMLElement) {
         catalog,
         change,
         restore: (keys) => guard(() => restore(keys)),
+        inheritStage: (id) => guard(() => inheritStage(id)),
         preset: (name) => guard(() => applyPreset({ preset: name })),
         removePreset: (name) => guard(() => preview('deletePreset', { name })),
         saveAs: () => guard(saveAs),

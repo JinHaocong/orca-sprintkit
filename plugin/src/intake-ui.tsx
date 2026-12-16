@@ -110,7 +110,9 @@ export function Intake() {
   if (!p) return null
   const version = value('version', i?.version || '')
   const target = s.iterations.find((row) => row.project === p.id && row.version === version.trim())
-  const mode = value('mode', target?.workspace ? 'existing' : 'record')
+  // 输入版本号时只切换草稿的命名空间，不能把旧版的链接、分工或会话映射带到新版。
+  const scopeKey = 'init:' + JSON.stringify([p.id, target?.id ?? '', version.trim()]) + '.'
+  const mode = value(scopeKey + 'mode', target?.workspace ? 'existing' : 'record')
   const pending = s.pending.find((x) => x.shared && x.shared.iteration === target?.id)?.shared
   const settings = context(s, target ? { iteration: target.id } : { project: p.id }).values
   const access = duration(settings.roleDuration)
@@ -125,7 +127,7 @@ export function Intake() {
     (w) => w.path === p.root && w.id.includes('::workspace:'),
   )
   const workspaces = [...new Map([...list, ...(versions || [])].map((w) => [w.id, w])).values()]
-  const source = value('source', 'links')
+  const source = value(scopeKey + 'source', 'links')
   const bot = projectBot(s, p)
   const route =
     bot?.status === '已绑定' && bot.proof && !target?.manager
@@ -133,8 +135,8 @@ export function Intake() {
       : target?.layered
         ? 'iteration'
         : 'plugin'
-  const routed = value('handover', route)
-  const bindingKey = 'reuse.' + JSON.stringify([p.id, target?.id ?? version.trim()]) + '.'
+  const routed = value(scopeKey + 'handover', route)
+  const bindingKey = scopeKey + 'reuse.'
   const candidates = [
     ...(!target?.manager ? [['iteration', '迭代总管']] : []),
     ...s.ledger.tickets
@@ -153,9 +155,9 @@ export function Intake() {
   const advanced = value(bindingKey + 'advanced') === 'true'
   const init = () => {
     const links = Object.entries(kinds)
-      .filter(([k]) => value('init.' + k))
-      .map(([kind]) => ({ kind, url: value('init.' + kind) }))
-    const workspace = value('init-workspace', '-')
+      .filter(([k]) => value(scopeKey + 'init.' + k))
+      .map(([kind]) => ({ kind, url: value(scopeKey + 'init.' + kind) }))
+    const workspace = value(scopeKey + 'init-workspace', '-')
     const tasks =
       source === 'text'
         ? {
@@ -164,7 +166,7 @@ export function Intake() {
               {
                 page: 1,
                 totalPages: 1,
-                items: value('tasks')
+                items: value(scopeKey + 'tasks.' + source)
                   .trim()
                   .split('\n')
                   .map((line) => {
@@ -184,7 +186,7 @@ export function Intake() {
             ],
           }
         : source === 'json'
-          ? JSON.parse(value('tasks'))
+          ? JSON.parse(value(scopeKey + 'tasks.' + source))
           : null
     return request('initialize', {
       project: p.id,
@@ -194,12 +196,14 @@ export function Intake() {
       ...(links.length ? { links } : {}),
       ...(workspace !== '-' && mode === 'existing' ? { workspace } : {}),
       ...(tasks ? { tasks } : {}),
-      ...(source === 'file' ? { file: value('taskfile') } : {}),
+      ...(source === 'file' ? { file: value(scopeKey + 'taskfile') } : {}),
       ...(mode === 'folder' ? { dedicated: true } : {}),
-      ...(mode === 'shared' && pending?.requestId && value('replay.' + target?.id) === 'true'
+      ...(mode === 'shared' && pending?.requestId && value(scopeKey + 'replay.' + target?.id) === 'true'
         ? { replay: true }
         : {}),
-      ...(mode !== 'record' && value('managers') ? { createManagers: value('managers') === 'true' } : {}),
+      ...(mode !== 'record' && value(scopeKey + 'managers')
+        ? { createManagers: value(scopeKey + 'managers') === 'true' }
+        : {}),
       ...(mode === 'record'
         ? {}
         : advanced
@@ -213,20 +217,25 @@ export function Intake() {
     <Collapsible title={i ? '初始化或继续交接' : '初始化迭代'} defaultOpen={!i}>
       <Stack gap="sm">
         {field('version', '版本号', i?.version || '', '例如 R12')}
+        {i && version.trim() !== i.version && (
+          <Text muted>
+            已切换填写目标。不同版本的分工、资料和会话映射分别暂存，提交前改回原版本号可继续填写。
+          </Text>
+        )}
         {settings.taskSource === 'manual' && (
           <Text muted>
             首选手工分工。在「任务数据」选择「手工分工清单」，每行登记一条任务。仅放链接也可以稍后再补。
           </Text>
         )}
-        {sourceKeys.map((k) => field('init.' + k, sourceLabels[k]))}
+        {sourceKeys.map((k) => field(scopeKey + 'init.' + k, sourceLabels[k]))}
         <Collapsible title="更多资料">
           <Stack>
             {Object.entries(kinds)
               .slice(2)
-              .map(([k, label]) => field('init.' + k, label + '链接'))}
+              .map(([k, label]) => field(scopeKey + 'init.' + k, label + '链接'))}
           </Stack>
         </Collapsible>
-        {select('source', '任务数据', {
+        {select(scopeKey + 'source', '任务数据', {
           links: '仅登记链接或沿用已有需求',
           text: '手工分工清单',
           file: '文件路径',
@@ -234,16 +243,17 @@ export function Intake() {
         })}
         {source === 'text' &&
           field(
-            'tasks',
+            scopeKey + 'tasks.' + source,
             '每行一条任务',
             '',
             '编号 | 短标题 | 负责人 | frontend / backend | 需求编号 | 需求名称 | 任务说明',
             true,
           )}
-        {source === 'json' && field('tasks', '来源分页数据', '', '含 source、pages 的对象', true)}
-        {source === 'file' && field('taskfile', '任务文件绝对路径')}
+        {source === 'json' &&
+          field(scopeKey + 'tasks.' + source, '来源分页数据', '', '含 source、pages 的对象', true)}
+        {source === 'file' && field(scopeKey + 'taskfile', '任务文件绝对路径')}
         {select(
-          'mode',
+          scopeKey + 'mode',
           '工作区与交接',
           {
             record: '仅登记本地迭代',
@@ -265,7 +275,7 @@ export function Intake() {
             {!!pending?.requestId &&
               !pending.receiptId &&
               !pending.invalid &&
-              toggle('replay.' + target?.id, '仅回放原请求 ' + pending.requestId)}
+              toggle(scopeKey + 'replay.' + target?.id, '仅回放原请求 ' + pending.requestId)}
           </Stack>
         )}
         {(mode === 'shared' || mode === 'existing') && !target?.versionPath && (
@@ -289,7 +299,7 @@ export function Intake() {
             {button('选择工作区', () => request('inventory'))}
             {!!workspaces.length &&
               select(
-                'init-workspace',
+                scopeKey + 'init-workspace',
                 '指定已有工作区',
                 {
                   '-': '沿用原绑定',
@@ -302,7 +312,7 @@ export function Intake() {
         {mode !== 'record' && (
           <Stack gap="xs">
             {select(
-              'handover',
+              scopeKey + 'handover',
               '交接方式',
               {
                 plugin: '插件代办管理会话',
@@ -362,7 +372,11 @@ export function Intake() {
           (settings['bot.reuse'] === '仅复用' ? (
             <Text muted>当前偏好只复用已核实的总管</Text>
           ) : (
-            toggle('managers', '按需创建总管（可能消耗模型额度）', settings['bot.autoCreate'] === true)
+            toggle(
+              scopeKey + 'managers',
+              '按需创建总管（可能消耗模型额度）',
+              settings['bot.autoCreate'] === true,
+            )
           ))}
         {mode !== 'record' && (
           <Collapsible title="复用已有总管（可选）">

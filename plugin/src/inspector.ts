@@ -85,6 +85,8 @@ function timeline(t: Card) {
           [
             s.label,
             s.detail,
+            s.unverifiedSince ? '自 ' + new Date(s.unverifiedSince).toLocaleString() + ' 起未能核实回执' : '',
+            s.lastCheckedAt ? '最近确认 ' + new Date(s.lastCheckedAt).toLocaleString() : '',
             s.date ? '派工 ' + s.date : '',
             s.retained === true ? '宿主已保留会话' : s.retained === false ? '宿主未确认保留' : '',
             s.missing.length ? '缺少 ' + s.missing.join('、') : '',
@@ -157,8 +159,9 @@ function detail(t: Card) {
     : t.manager
       ? btn('manager', icon(60103, 17) + '打开需求总管' + icon(60060), 'action primary')
       : ''
-  return `<div class="asideTitle">${tag(t)}${space}${more}${btn('back', icon(60022, 17), '', '返回概览')}</div>
+  return `<div class="asideTitle">${tag(t)}<small class="cut" title="${esc(t.step + ' · ' + t.next)}">${esc(t.state)}</small>${space}${more}${btn('back', icon(60022, 17), '', '返回概览')}</div>
  <h2>${esc(t.title)}</h2>
+ ${t.state === '阻塞' || t.step === '待复验' || t.step.startsWith('返工中') ? '<p class="warn">' + esc(t.step) + ' · ' + esc(t.next) + '</p>' : ''}
  <div class="tags">${links || btn('more', icon(60181, 14) + '登记资料')}</div>
  ${separator}${timeline(t)}${s ? separator + configuration(s) : ''}${btn('steps', '处理需求与验收' + icon(60060), 'action' + (session ? '' : ' primary'))}${session}`
 }
@@ -245,7 +248,11 @@ async function discover() {
   draw()
 }
 function apply(next: BoardView) {
-  const changed = !view || view.iteration !== next.iteration
+  const changed =
+    !view ||
+    view.iteration !== next.iteration ||
+    view.project !== next.project ||
+    (!next.iteration && view.currentProject !== next.currentProject)
   // 普通菜单跟随当前选择。已打开的变更表单则保留原 ID、修订和用户输入。
   if (
     (changed || view.ticket !== next.ticket) &&
@@ -399,9 +406,12 @@ actions(async (action, value) => {
     case 'stage':
       await choose(t!.id, value)
       return
-    case 'resource':
-      await link(t!.links.find((x) => x.id === value)!.url)
+    case 'resource': {
+      const resource = t?.links.find((x) => x.id === value)
+      if (!resource) throw Error('资料已变化，请刷新后重新选择。')
+      await link(resource.url)
       return
+    }
     case 'discover':
       await discover()
       return

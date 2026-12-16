@@ -11,6 +11,9 @@ export function createPanels(host: Host): {
     ticketOnly: Atom<boolean>
     snapshot: Atom<Snapshot>
     draft: Atom<RecordMap>
+    edited(): boolean
+    leaving: Atom<{ next: () => unknown } | null>
+    results: Atom<Record<string, unknown>>
     preview: Atom<{ text: string; command: Command } | null>
     loading: Atom<boolean>
     error: Atom<string>

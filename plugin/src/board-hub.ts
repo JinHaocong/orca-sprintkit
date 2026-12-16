@@ -52,13 +52,14 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
       const s = answer.state
       changed(s)
       if (input.op === 'focus') {
-        dismissCenter?.()
+        // 旧标签的迟到焦点不能把新版本的右栏拉回旧版本。
+        if (input.revision !== undefined && input.revision !== s.revision) return { revision: s.revision }
         const i = version(s, input.target)
+        dismissCenter?.()
         if (active !== i.id) publish(i)
         return { message: '已定位版本', revision: s.revision }
       }
       if (input.op === 'choose') {
-        dismissCenter?.()
         ensure(input.revision === s.revision, '数据已更新，请刷新后重新选择')
         const x = input.selection,
           i = version(s, x)
@@ -70,6 +71,7 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
           '原需求或阶段已变化，请刷新',
         )
         choices.set(i.id, { project: i.project, iteration: i.id, ticket: x.ticket, stage: x.stage })
+        dismissCenter?.()
         publish(i)
         return { view }
       }
@@ -92,7 +94,7 @@ export function boardHub(orca: OrcaWorkerApi, core: Core, dismissCenter?: () => 
           ? version(s, input.target)
           : s.iterations.find((row) => row.id === (input.document === undefined ? active : s.current))
       ensure(!token || i, '此入口与本机迭代不匹配。请在 SprintKit 右栏 → 设置重新导出。')
-      if (input.document !== undefined && i && i.id !== active) publish(i)
+      if (token && i && i.id !== active) publish(i)
       return { view: boardView(s, i, i ? choices.get(i.id) : undefined) }
     } catch (e) {
       return { error: (e as Error).message }

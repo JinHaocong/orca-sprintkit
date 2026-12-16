@@ -18,6 +18,7 @@ import type { Inventory } from './projects.ts'
 import type { Detection, RecordMap } from './domain.ts'
 import {
   here,
+  guardNavigation,
   icon,
   clip,
   entry,
@@ -84,7 +85,7 @@ export function Projects() {
                 onPress={() =>
                   row.id === p.id
                     ? put('showPath', value('showPath') === 'yes' ? '' : 'yes')
-                    : request('select', { project: row.id })
+                    : guardNavigation(() => request('select', { project: row.id }))
                 }
               />
             ))}
@@ -92,7 +93,7 @@ export function Projects() {
           <Separator />
           <Row wrap justify="between">
             <Text weight="semibold">{clip(p.name, 18)}</Text>
-            {button('管理迭代', () => jump('迭代管理'), true)}
+            {button('管理迭代', () => guardNavigation(() => jump('迭代管理')), true)}
           </Row>
         </Stack>
       ) : (
@@ -326,7 +327,11 @@ export function Iterations() {
                         title={clip(row.version)}
                         current={i.id === row.id}
                         icon="calendar"
-                        onPress={() => request('select', { iteration: row.id })}
+                        onPress={() =>
+                          row.id === i.id
+                            ? undefined
+                            : guardNavigation(() => request('select', { iteration: row.id }))
+                        }
                       />
                     ))}
                   </List>

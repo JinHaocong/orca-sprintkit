@@ -1,7 +1,7 @@
 // Generated with npm run sync:mcp. See scripts/mcp.mjs, sprintkit/scripts/role.mjs and mcp/server.mjs.
-export const launcherFile = "launcher-763cc9bc5c3817c8.mjs"
-export const launcherDigest = "763cc9bc5c3817c8a2983da20e1433a44e9884cb6f4bcd0de9c827efaa296c2a"
-export const mcpDigest = "3b8ef53a4d8fbf7986e8ac4e6d94d4365c481199c6b16224223a68263a21563f"
+export const launcherFile = "launcher-1633e9454c11e66d.mjs"
+export const launcherDigest = "1633e9454c11e66da9c7f605779af984aed769b0f1e6828e2685a6f6684fa571"
+export const mcpDigest = "eb0d4c0aaf38f4fa6830cfa2d8fce2b3aa74e124f8a69e5ceb8a97b1af4f9bb8"
 export const launcherCode = [
   "import { lstatSync, readFileSync } from 'node:fs'",
   "import { homedir } from 'node:os'",
@@ -11,8 +11,8 @@ export const launcherCode = [
   "import { createConnection } from 'node:net'",
   "import { createInterface } from 'node:readline'",
   "",
-  "const version = \"2.2.0\"",
-  "const expected = \"3b8ef53a4d8fbf7986e8ac4e6d94d4365c481199c6b16224223a68263a21563f\"",
+  "const version = \"2.2.1\"",
+  "const expected = \"eb0d4c0aaf38f4fa6830cfa2d8fce2b3aa74e124f8a69e5ceb8a97b1af4f9bb8\"",
   "const dir = join(homedir(), '.sprintkit')",
   "const runtime = join(dir, 'mcp-' + expected + '.mjs')",
   "const pointer = join(dir, 'endpoint')",
@@ -300,7 +300,7 @@ export const mcpCode = [
   "          ? params.protocolVersion",
   "          : '2025-06-18',",
   "        capabilities: { tools: {} },",
-  "        serverInfo: { name: 'sprintkit', version: '2.2.0' },",
+  "        serverInfo: { name: 'sprintkit', version: '2.2.1' },",
   "      },",
   "    }",
   "  if (method === 'ping') return { ...reply, result: {} }",
