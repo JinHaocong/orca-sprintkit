@@ -1,7 +1,7 @@
 // Generated with npm run sync:mcp. See scripts/mcp.mjs, sprintkit/scripts/role.mjs and mcp/server.mjs.
-export const launcherFile = "launcher-1633e9454c11e66d.mjs"
-export const launcherDigest = "1633e9454c11e66da9c7f605779af984aed769b0f1e6828e2685a6f6684fa571"
-export const mcpDigest = "eb0d4c0aaf38f4fa6830cfa2d8fce2b3aa74e124f8a69e5ceb8a97b1af4f9bb8"
+export const launcherFile = "launcher-0ac0620e26da0e8f.mjs"
+export const launcherDigest = "0ac0620e26da0e8fc33ff1d7636741182606e9f335c5329ef93f15b2ed92ceab"
+export const mcpDigest = "02cc55fb48e8b6493a9ed083e2cc3675412212f92a77f9e3235ea15c2e65ca67"
 export const launcherCode = [
   "import { lstatSync, readFileSync } from 'node:fs'",
   "import { homedir } from 'node:os'",
@@ -11,8 +11,8 @@ export const launcherCode = [
   "import { createConnection } from 'node:net'",
   "import { createInterface } from 'node:readline'",
   "",
-  "const version = \"2.2.1\"",
-  "const expected = \"eb0d4c0aaf38f4fa6830cfa2d8fce2b3aa74e124f8a69e5ceb8a97b1af4f9bb8\"",
+  "const version = \"2.3.0\"",
+  "const expected = \"02cc55fb48e8b6493a9ed083e2cc3675412212f92a77f9e3235ea15c2e65ca67\"",
   "const dir = join(homedir(), '.sprintkit')",
   "const runtime = join(dir, 'mcp-' + expected + '.mjs')",
   "const pointer = join(dir, 'endpoint')",
@@ -268,7 +268,7 @@ export const mcpCode = [
   "const tool = {",
   "  name: 'sprintkit',",
   "  description:",
-  "    'SprintKit 迭代协作。绑定会话先用 context 读取自己的摘要，细项按 revision 和 section 读取 assignments、work、materials、boundary、criteria 或 stages。只有获授权的本人以 act 和 ref 接续交接或阶段，管家用 steward，需求总管用 progress。用户管理入口的 read 仅返回目录，inspectScope 传 iteration 或 ticket 核对资料和任务。onboarding 查询项目引导进度，agents 与 roster 只读检测。setup 的 action 为 entry、finish、skip 或 cancelOffer。绑定须核对本机用途、完整 ID 与 proof。仅明确新建才用 offer，原生卡片待本人批准。versions 查询文件夹版本。initialize 使用 record 仅登记、shared 原目录开版本、existing 按 ID 复用，独立目录用 folder 和 dedicated:true。references 仅维护资料。用户授权新阶段后用 dispatch 和 viaManager:true 交原需求总管本人提交，回复后用 collect 传同一 ticket 和 stage 核对，不重复派工。写操作先展示 preview，获得授权后以原参数和 confirm 再调用。',",
+  "    'SprintKit 迭代协作。绑定会话先用 context 读取自己的摘要，细项按 revision 和 section 读取 assignments、work、materials、boundary、criteria 或 stages。迭代总管用 assignments 查询本版需求及总管绑定。按当前 revision 传 args.ticket 可只读查看某条需求的 summary、work、criteria、stages 或专属 materials。省略 ticket 的 materials 是版本资料。查看单条链接时传相同范围的 index。只有获授权的本人以 act 和 ref 接续交接或阶段，管家用 steward，需求总管用 progress。用户管理入口的 read 仅返回目录，inspectScope 传 iteration 或 ticket 核对资料和任务。onboarding 查询项目引导进度，agents 与 roster 只读检测。setup 的 action 为 entry、finish、skip 或 cancelOffer。绑定须核对本机用途、完整 ID 与 proof。仅明确新建才用 offer，原生卡片待本人批准。versions 查询文件夹版本。initialize 使用 record 仅登记、shared 原目录开版本、existing 按 ID 复用，独立目录用 folder 和 dedicated:true。references 仅维护资料。用户授权新阶段后用 dispatch 和 viaManager:true 交原需求总管本人提交，回复后用 collect 传同一 ticket 和 stage 核对，不重复派工。写操作先展示 preview，获得授权后以原参数和 confirm 再调用。',",
   "  inputSchema: {",
   "    type: 'object',",
   "    properties: {",
@@ -300,7 +300,7 @@ export const mcpCode = [
   "          ? params.protocolVersion",
   "          : '2025-06-18',",
   "        capabilities: { tools: {} },",
-  "        serverInfo: { name: 'sprintkit', version: '2.2.1' },",
+  "        serverInfo: { name: 'sprintkit', version: '2.3.0' },",
   "      },",
   "    }",
   "  if (method === 'ping') return { ...reply, result: {} }",

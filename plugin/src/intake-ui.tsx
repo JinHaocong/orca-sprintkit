@@ -1,10 +1,10 @@
 import { projectBot } from './setup.ts'
-import { duration, roleDurations } from './role-access.ts'
+import { duration, managerReadiness, roleDurations, type ManagerMcpStatus } from './role-access.ts'
 import { read, Stack, Row, Text, Collapsible, Select, Button, Checkbox, CodeView, shell } from 'orca'
 import { button, field, here, request, value, select, put, toggle, results, clip } from './ui.tsx'
 import { kinds, allLinks } from './links.ts'
 import type { Inventory, Workspace } from './projects.ts'
-import { context } from './state.ts'
+import { context, type Iteration } from './state.ts'
 import type { directory, projectManifest, skillFolder } from './manifest.ts'
 
 export function References({ requirement = false }: { requirement?: boolean }) {
@@ -100,6 +100,23 @@ export function References({ requirement = false }: { requirement?: boolean }) {
           true,
           !value('refUrl'),
         )}
+      </Stack>
+    </Collapsible>
+  )
+}
+
+export function ManagerReadiness({ target }: { target?: Iteration }) {
+  const { s } = here()
+  const mcp = read(results).mcpStatus as ManagerMcpStatus | undefined
+  return (
+    <Collapsible title="会话读取检查">
+      <Stack gap="xs">
+        {managerReadiness(s.bridge, target, mcp).map((line) => (
+          <Text muted key={line}>
+            {line}
+          </Text>
+        ))}
+        {button(mcp ? '重新检查读取条件' : '检查读取条件', () => request('mcpStatus'))}
       </Stack>
     </Collapsible>
   )
@@ -311,6 +328,7 @@ export function Intake() {
         )}
         {mode !== 'record' && (
           <Stack gap="xs">
+            <ManagerReadiness target={target} />
             {select(
               scopeKey + 'handover',
               '交接方式',

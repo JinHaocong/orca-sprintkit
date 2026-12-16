@@ -376,7 +376,7 @@ export function createPanels(host) {
   // intake-ui.tsx
   const intakeUi = (() => {
     const { projectBot } = lib6;
-    const { duration, roleDurations } = lib5;
+    const { duration, managerReadiness, roleDurations } = lib5;
     const Stack = "Stack";
     const Row = "Row";
     const Text = "Text";
@@ -440,6 +440,14 @@ export function createPanels(host) {
                         url: value('refUrl'),
                     },
                 ]), true, !value('refUrl')))));
+    }
+    function ManagerReadiness({ target }) {
+        const { s } = here();
+        const mcp = read(results).mcpStatus;
+        return (h(Collapsible, { title: "\u4F1A\u8BDD\u8BFB\u53D6\u68C0\u67E5" },
+            h(Stack, { gap: "xs" },
+                managerReadiness(s.bridge, target, mcp).map((line) => (h(Text, { muted: true, key: line }, line))),
+                button(mcp ? '重新检查读取条件' : '检查读取条件', () => request('mcpStatus')))));
     }
     function Intake() {
         const { s, p, i } = here();
@@ -603,6 +611,7 @@ export function createPanels(host) {
                             ...Object.fromEntries(workspaces.slice(0, 499).map((w) => [w.id, w.name + ' · ' + w.id])),
                         }, '-'))),
                 mode !== 'record' && (h(Stack, { gap: "xs" },
+                    h(ManagerReadiness, { target: target }),
                     select(scopeKey + 'handover', '交接方式', {
                         plugin: '插件代办管理会话',
                         iteration: '迭代总管本人确认分工',
@@ -748,11 +757,11 @@ export function createPanels(host) {
                         },
                     })))))));
     }
-    return { References, Intake, PickDirectory, roleNames, ProjectTools };
+    return { References, ManagerReadiness, Intake, PickDirectory, roleNames, ProjectTools };
   })();
   // projects-ui.tsx
   const projectsUi = (() => {
-    const { Intake, References, PickDirectory, ProjectTools, roleNames } = intakeUi;
+    const { Intake, ManagerReadiness, References, PickDirectory, ProjectTools, roleNames } = intakeUi;
     const Stack = "Stack";
     const Text = "Text";
     const Row = "Row";
@@ -994,6 +1003,7 @@ export function createPanels(host) {
                             }, '-'),
                             button('绑定到迭代', () => request('bind', { iteration: i.id, workspace: value('bind') })))),
                         h(Text, null, i.manager || '尚未建立总管'),
+                        h(ManagerReadiness, { target: i }),
                         !i.manager && field('manager', '已有 Orca 会话 ID（可选）'),
                         button(i.manager ? '核对总管' : '创建或复用总管', () => request('manager', { iteration: i.id, session: value('manager') }), false, !i.workspace))),
                 h(Collapsible, { title: "\u624B\u5DE5\u767B\u8BB0", open: value('manualOpen', read(entry) === 'manual' ? 'yes' : '') === 'yes', onChange: (open) => put('manualOpen', open ? 'yes' : '') },

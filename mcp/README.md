@@ -73,6 +73,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 ## 角色工具
 
 - context 默认按当前会话返回摘要和 revision。读取具体信息时传顶层 revision 和 args.section，可选 assignments、work、materials、stages、criteria、boundary。资料目录只有名称和索引，取一条地址再传 args.index。只读所需范围，不回传全量 state。
+- 在原迭代总管会话中，先查询 assignments 核对本版需求、进展和绑定。从返回的条目中取 ticket，再查询该需求的 work、criteria、stages 或专属 materials。版本共享资料的 materials 请求省略 ticket。索引只对同一修订、同一范围的目录有效。[角色读取与示例](../sprintkit/references/sessions.md)
 - 初始化时明确授权后用 initialize 的 steward 和 delegate 选择分层。原管家用 steward 接续，原迭代总管和需求总管用 act 接续，args.ref 为八位短号。动作由 Core 再核对范围、授权和原会话，不接受用户输入的 actor 或 caller。
 - 管理入口以 dispatch 的 viaManager 为 true 发起阶段委托。原总管调用 act，回执由原会话进程经独立工具回传。阶段结束时需求总管可用 progress 回读汇报。管理入口也可用 collect 指定原 ticket 和 stage 核对。详细步骤与降级见 [会话操作](../sprintkit/references/sessions.md)。
 - MCP 客户端若不继承原会话身份，不可代管家或总管提交。此时在尚未发出动作前改用原生会话中的配套 Skill。未开启 MCP 时，在面板预览并确认本人交接后即可使用独立本机角色通道。若进程已经提交请求或结果不明，须先查原记录。不要通过重复创建试探权限。

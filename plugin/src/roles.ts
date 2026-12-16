@@ -45,10 +45,37 @@ function resolveRole(s: Snapshot, actor: string, ref?: unknown): Role {
   ensure(matches.length === 1, '尚未确认唯一的角色和范围，请在面板核对绑定或阶段回执')
   return matches[0]
 }
+
+function assignmentView(s: Snapshot, t: Ticket) {
+  const { state, step, next } = ticketProgress(s, t)
+  const { manager, managerName } = s.management[t.id]
+  return {
+    ticket: t.id,
+    number: /^\d+$/.test(t.externalId) ? t.externalId : clean(t.externalId),
+    title: clean(t.title),
+    scope: scopes[t.scope],
+    owner: clean(t.owner),
+    progress: state,
+    step: clean(step),
+    next: clean(next),
+    managerBound: !!manager,
+    ...(/^orca_session_id:[\w.-]+$/.test(manager) ? { managerSession: manager } : {}),
+    ...(manager && managerName ? { managerName: clean(managerName) } : {}),
+  }
+}
+
 function dataFor(s: Snapshot, r: Role, a: Args) {
-  const { i, t, job } = r
+  const { i, job } = r
   const p = find(s.projects, i.project, '项目')
   const part = a.section || 'summary'
+  const iterationManager = r.name === '迭代总管'
+  let t = r.t
+  if (iterationManager && a.ticket !== undefined) {
+    ensure(a.revision === s.revision, '资料修订已变化，请重读本会话摘要')
+    const ticket = str(a.ticket, '需求编号')
+    t = s.ledger.tickets.find((row) => row.iteration === i.id && row.id === ticket)
+    ensure(t, '需求不存在或不属于当前迭代')
+  }
   if (job && t)
     ensure(
       job.scope === t.scope &&
@@ -65,6 +92,7 @@ function dataFor(s: Snapshot, r: Role, a: Args) {
     ...(job ? { stage: job.stage.id } : {}),
     revision: s.revision,
   }
+  if (part === 'summary' && t && iterationManager) return { ...header, ...assignmentView(s, t) }
   if (part === 'summary') {
     if (!t)
       return {
@@ -93,26 +121,15 @@ function dataFor(s: Snapshot, r: Role, a: Args) {
   }
   ensure(a.revision === s.revision, '资料修订已变化，请重读本会话摘要')
   if (part === 'assignments' && !t)
-    return s.ledger.tickets
-      .filter((x) => x.iteration === i.id)
-      .map((x) => {
-        const item = ticketProgress(s, x)
-        return {
-          ticket: x.id,
-          title: clean(x.title),
-          scope: scopes[x.scope],
-          owner: clean(x.owner),
-          progress: item.state,
-          step: clean(item.step),
-          next: clean(item.next),
-        }
-      })
+    return s.ledger.tickets.filter((x) => x.iteration === i.id).map((x) => assignmentView(s, x))
   if (part === 'materials') {
     const links = (
       job && t
         ? stageLinks(i, t, job.stage)
         : t
-          ? allLinks(i, t).filter((x) => !['yuque', 'galaxia', 'assignment'].includes(x.kind))
+          ? iterationManager
+            ? allLinks(i, t).slice(i.links?.length ?? 0)
+            : allLinks(i, t).filter((x) => !['yuque', 'galaxia', 'assignment'].includes(x.kind))
           : i.links || []
     ).filter((x) => !job || job.materialKeys?.includes(x.id + '@' + x.revision))
     if (a.index !== undefined) {
@@ -136,7 +153,7 @@ function dataFor(s: Snapshot, r: Role, a: Args) {
       read,
     }))
   }
-  ensure(t, '迭代总管只能查阅版本分工和版本资料')
+  ensure(t, '请从 assignments 选择本版需求编号并传入 ticket')
 
   if (part === 'work')
     return (t.work || [])
@@ -148,6 +165,9 @@ function dataFor(s: Snapshot, r: Role, a: Args) {
           x.scope === 'fullstack',
       )
       .map((x) => ({
+        ...(iterationManager
+          ? { externalId: /^\d+$/.test(x.externalId) ? x.externalId : clean(x.externalId) }
+          : {}),
         title: clean(x.title),
         owner: short(x.owner),
         scope: scopes[x.scope],
@@ -446,12 +466,12 @@ export async function roleAction(s: Snapshot, a: Args, env: Environment, transpo
     '本版本未授权或角色通道已过期，请在面板核对',
   )
   ensure(
-    [
-      ['project', p.id],
-      ['iteration', i.id],
-      ['ticket', t?.id],
-      ['stage', job?.stage.id],
-    ].every(([k, v]) => a[k!] === undefined || a[k!] === v),
+    ((r.name === '迭代总管' && a.action === 'context') || a.ticket === undefined || a.ticket === t?.id) &&
+      [
+        ['project', p.id],
+        ['iteration', i.id],
+        ['stage', job?.stage.id],
+      ].every(([k, v]) => a[k!] === undefined || a[k!] === v),
     '项目、版本、需求或阶段不匹配',
   )
   if (r.name === '管家') {

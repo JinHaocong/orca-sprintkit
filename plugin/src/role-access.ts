@@ -1,4 +1,5 @@
 import type { Iteration, Snapshot } from './state.ts'
+import type { McpStatus } from './mcp-status.ts'
 import { ensure } from './settings.ts'
 
 export const roleDurations = {
@@ -71,6 +72,43 @@ export function hasAccess(i: Iteration, target?: RoleTarget, now = Date.now()) {
     !!target && !!i.rolePermits?.some((x) => x.kind === target.kind && x.id === target.id && x.until > now)
   )
 }
+
+export type ManagerMcpStatus = Pick<McpStatus, 'registered' | 'enabled' | 'ready'>
+
+export function managerReadiness(bridge: boolean, i?: Iteration, mcp?: ManagerMcpStatus) {
+  const now = Date.now()
+  const registered = mcp?.registered
+  const bridgeStatus = !bridge
+    ? '已关闭'
+    : !mcp?.enabled
+      ? '已开启，待核实就绪状态'
+      : mcp.ready
+        ? '已开启并就绪'
+        : '已开启，尚未就绪'
+  const authorized = !!i && hasAccess(i, undefined, now)
+  const roleStatus = !i
+    ? '登记版本后核对'
+    : authorized
+      ? '已授权 · ' + permitLabel(i, i.roleMode ?? 'day')
+      : i.rolesEnded
+        ? '本版角色协作已结束'
+        : i.roleMode === 'once' && Number(i.roleUntil) > now
+          ? '仅限已授权的单次操作'
+          : i.roleUntil
+            ? '已到期'
+            : '未授权'
+  return [
+    'Orca MCP 服务 · ' + (registered === true ? '已注册' : registered === false ? '未注册' : '待核实'),
+    '本机 MCP 桥接 · ' + bridgeStatus,
+    '本版角色读取 · ' + roleStatus,
+    ...(registered !== true ? ['在 Orca「设置 → MCP 服务器 → 来自插件」检查 SprintKit 注册与分发。'] : []),
+    ...(!bridge || !mcp?.ready ? ['在 SprintKit「配置中心 → 偏好设置 → 本机 MCP」开启或刷新桥接。'] : []),
+    ...(!authorized ? ['在「迭代管理 → 初始化或继续交接」按需授权本版角色读取。'] : []),
+    '目标会话 · 在绑定的总管会话发起 SprintKit 只读查询，核实工具已加载且身份可读。工具缺失时核对 Orca 分发范围后重开会话。',
+    '读取条件缺失时仍可继续交接摘要，按需完成配置后重新检查。',
+  ]
+}
+
 /** 管家只可将已获准的交接转给本版迭代总管。继承原到期时间，不能重新授权。 */
 export function transfer(i: Iteration, from: string, to: string) {
   const target: RoleTarget = { kind: 'handoff', id: from }

@@ -63,10 +63,17 @@ async function fixture(t: TestContext) {
     set: async (k: string, v: unknown) => store.set(k, structuredClone(v)),
   }
   const inventory: Inventory = { workspaces: [], projects: [], truncated: false }
+  const controls = {
+    publish: true,
+    badLaunch: 0,
+    issued: 0,
+    mcp: { registered: true, enabled: false, ready: false },
+  }
   const host = {
     inventory: async () => structuredClone(inventory),
     open: async (id: string) => id,
     notify: async () => {},
+    mcpStatus: async () => ({ ...controls.mcp }),
   }
   const calls: string[][] = []
   const sessions: {
@@ -77,7 +84,6 @@ async function fixture(t: TestContext) {
     workspaceId: string
     state: string
   }[] = []
-  const controls = { publish: true, badLaunch: 0, issued: 0 }
   let workers = 0,
     runs = 0
   const receipts = new Map<string, Args>()
@@ -159,6 +165,7 @@ async function fixture(t: TestContext) {
     calls,
     id: initial.selected,
     read: () => core.repo.load(),
+    request: (cmd: Parameters<Core['request']>[0]) => core.request(cmd),
     tick: () => core.schedule(new Date(2026, 11, 18, 19)),
     restart: () => {
       core = new Core(storage, host, native)
@@ -501,6 +508,52 @@ test('RC2 已有同名聊天不凭标题认领，显式绑定才交接', async (
   assert.equal(state.iterations[0].manager, x.sessions[0].orcaSessionId)
   assert.equal(x.controls.issued, 0)
 })
+
+test('迭代总管创建与复用分别预览 MCP、角色和会话可读性，仍可仅交接摘要', async (t) => {
+  const x = await fixture(t)
+  const start = await x.read()
+  const init = { project: x.id, version: 'R-check', mode: 'folder' }
+  const initial = await x.request({ op: 'initialize', args: init, revision: start.revision })
+  assert.match(initial.preview!, /本机 MCP 桥接 · 已关闭/)
+  assert.equal(x.controls.issued, 0)
+  await x.apply('initialize', { ...init, createManagers: false })
+  const { current: iteration, revision } = await x.read()
+  const cmd = { op: 'manager', args: { iteration }, revision }
+  const planned = await x.request(cmd)
+  assert.match(planned.preview!, /Orca MCP 服务 · 已注册/)
+  assert.match(planned.preview!, /本机 MCP 桥接 · 已关闭/)
+  assert.match(planned.preview!, /本版角色读取 · 未授权/)
+  assert.match(planned.preview!, /仍可继续交接摘要/)
+  assert.equal(x.controls.issued, 0)
+  assert.equal((await x.read()).revision, revision)
+  const created = await x.request({ ...cmd, confirm: planned.confirm })
+  assert.equal(created.error, undefined)
+  const original = created.state.iterations[0].manager
+  assert.ok(original)
+  assert.equal(x.controls.issued, 1)
+  await x.apply('bridge', { enabled: true })
+  await x.apply('authorizeRoles', { iteration, enabled: true })
+  x.controls.mcp.enabled = true
+  x.controls.mcp.ready = true
+  const reuse = { ...cmd, revision: (await x.read()).revision, args: { iteration, session: original } }
+  const reusePlan = await x.request(reuse)
+  assert.match(reusePlan.preview!, /核验并复用/)
+  assert.match(reusePlan.preview!, /本机 MCP 桥接 · 已开启并就绪/)
+  assert.match(reusePlan.preview!, /本版角色读取 · 已授权/)
+  assert.match(reusePlan.preview!, /在绑定的总管会话发起 SprintKit 只读查询/)
+  x.controls.mcp.ready = false
+  const changed = await x.request({ ...reuse, confirm: reusePlan.confirm })
+  assert.match(changed.error!, /预览内容已变化/)
+  const latest = await x.request(reuse)
+  assert.match(latest.preview!, /本机 MCP 桥接 · 已开启，尚未就绪/)
+  const result = await x.request({ ...reuse, confirm: latest.confirm })
+  assert.equal(result.error, undefined)
+  assert.equal(result.state.iterations[0].manager, original)
+  assert.equal(x.controls.issued, 1)
+  assert.equal(result.state.assignments.length, 0)
+  assert.ok(!x.calls.some((args) => args[0] === 'orchestration'))
+})
+
 test('RC2 默认四预设与 Matt 全流程，静态技能不等于已获调用权', async (t) => {
   const x = await fixture(t)
   for (const name of ['Standard', 'Lightweight', 'Fullstack', 'Fullstack + Matt']) {

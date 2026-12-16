@@ -205,9 +205,9 @@ export class McpMonitor {
       clearTimeout(timer)
     }
   }
-  async status(enabled: boolean, ready: boolean, issue: string): Promise<McpStatus> {
+  async status(enabled: boolean, ready: boolean, issue: string, refresh = false): Promise<McpStatus> {
     const now = this.now()
-    if (!this.cached || now < this.cached.at || now - this.cached.at >= 6000)
+    if (refresh || !this.cached || now < this.cached.at || now - this.cached.at >= 6000)
       this.cached = { at: now, data: this.discover() }
     const source = await this.cached.data
     this.prune(this.now())

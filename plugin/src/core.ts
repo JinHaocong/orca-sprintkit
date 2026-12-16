@@ -5,6 +5,8 @@ import {
   duration,
   finishPermit,
   hasAccess,
+  managerReadiness,
+  type ManagerMcpStatus,
   permitLabel,
   revoke,
   shorten,
@@ -66,6 +68,7 @@ import { directory, skillFolder, projectManifest, importManifest, batch } from '
 
 export interface Services {
   enableRoles?: () => Promise<void>
+  mcpStatus?: () => Promise<ManagerMcpStatus>
   inventory: () => Promise<Inventory>
   open: (id: string, session?: string) => Promise<string>
   notify: (text: string) => Promise<unknown>
@@ -147,6 +150,7 @@ export class Core {
       native: this.native,
       inventory: this.host.inventory,
       enableRoles: this.host.enableRoles,
+      mcpStatus: this.host.mcpStatus,
       reconcile: (s: Snapshot, job: Assignment) => this.reconcile(s, job, new Date()),
     }
   }
@@ -1132,6 +1136,10 @@ export class Core {
             detail = entry.manager
               ? '核验并复用 ' + name
               : '插件在 ' + current.name + ' 创建 ' + name + '，仅交接，可能消耗模型额度'
+            if (!t) {
+              const mcp = await env.mcpStatus?.().catch(() => undefined)
+              detail += '\n' + managerReadiness(s.bridge, i, mcp).join('\n')
+            }
             after = async () => {
               await ensureManager(s, i, t, name, env, true, known)
             }

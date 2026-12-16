@@ -1,4 +1,4 @@
-import { Intake, References, PickDirectory, ProjectTools, roleNames } from './intake-ui.tsx'
+import { Intake, ManagerReadiness, References, PickDirectory, ProjectTools, roleNames } from './intake-ui.tsx'
 import {
   read,
   Stack,
@@ -383,6 +383,7 @@ export function Iterations() {
                     </Stack>
                   )}
                   <Text>{i.manager || '尚未建立总管'}</Text>
+                  <ManagerReadiness target={i} />
                   {!i.manager && field('manager', '已有 Orca 会话 ID（可选）')}
                   {button(
                     i.manager ? '核对总管' : '创建或复用总管',

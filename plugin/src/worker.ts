@@ -33,6 +33,7 @@ export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native, 
     { get: (key) => orca.storage.get(key), set: (key, value) => orca.storage.set(key, value as JsonValue) },
     {
       enableRoles,
+      mcpStatus: () => mcp.status(),
       inventory: async () => {
         const [p, w] = await Promise.all([orca.host.call('project.list'), orca.host.call('workspace.list')])
         return {
@@ -61,7 +62,7 @@ export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native, 
     },
     native,
   )
-  const mcp = new McpService(
+  const mcp: McpService = new McpService(
     bridge,
     async (cmd) => {
       const { caller, ...command } = cmd as Command & { caller?: string }
@@ -115,7 +116,7 @@ export async function run(orca: OrcaWorkerApi, bridge: Bridge, native?: Native, 
     if (cmd.op === 'mcpStatus') {
       const state = await core.repo.load()
       await mcp.sync(state.bridge, state.revision)
-      return { state, data: await mcp.status() } as Answer
+      return { state, data: await mcp.status(true) } as Answer
     }
     const answer = await core.request(cmd, source)
     // CLI 超时前可能已持久化创建意图。让另一入口也能立刻看到待核对记录。

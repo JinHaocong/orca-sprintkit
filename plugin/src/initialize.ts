@@ -6,6 +6,7 @@ import {
   duration,
   finishPermit,
   hasAccess,
+  managerReadiness,
   permitLabel,
   transfer as transferPermit,
 } from './role-access.ts'
@@ -536,6 +537,10 @@ export async function initialize(
   if (continuation)
     ensure(continuation.plan === hash(plan?.detail ?? ''), '工作区或注册目标已变化，请重新预览')
   const board = mode === 'record' ? '' : boardOffer(i, values)
+  const reading =
+    plan && !single && !continuation && (create || i.manager || bindings.iteration)
+      ? managerReadiness(s.bridge, i, await env.mcpStatus?.().catch(() => undefined))
+      : []
   const detail = [
     (existing ? '复用' : '创建') + '迭代 ' + version + ' · ' + p.name,
     !plan
@@ -553,6 +558,7 @@ export async function initialize(
     ...links,
     intakeResult.detail,
     ...(board ? [board] : []),
+    ...reading,
     ...(plan
       ? [
           layered

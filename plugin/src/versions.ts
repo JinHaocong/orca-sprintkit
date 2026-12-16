@@ -5,10 +5,12 @@ import { type Repository } from './store.ts'
 import { context, type Iteration, type Project, type Snapshot } from './state.ts'
 import { selector, type Inventory, type Workspace } from './projects.ts'
 import { type Native } from './native.ts'
+import type { ManagerMcpStatus } from './role-access.ts'
 
 export interface Environment {
   reconcile?: (s: Snapshot, row: Snapshot['assignments'][number]) => Promise<boolean>
   enableRoles?: () => Promise<void>
+  mcpStatus?: () => Promise<ManagerMcpStatus>
   repo: Repository
   native: Native
   inventory: () => Promise<Inventory>

@@ -2,9 +2,10 @@
   "manifestVersion": 2,
   "id": "sprintkit",
   "name": "SprintKit · 迭代协作",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "license": "MIT",
-  "description": "从一个工作台管理看板、项目、迭代和工作流，在右侧查看当前需求、处理阻塞与验收。",
+  "description": "在 Orca 管理迭代看板、需求和验收。支持首次接入和复用已有工作区与对话，提供分步教程与可复制的提示词。",
+  "homepage": "https://github.com/JinHaocong/orca-sprintkit/tree/main/marketplace#readme",
   "icon": "assets/sprintkit-icon.png",
   "cover": {
     "path": "assets/sprintkit-cover.jpg",
@@ -110,7 +111,7 @@
         "command": "/bin/sh",
         "args": [
           "-c",
-          "file=\"${HOME:?}/.sprintkit/launcher-1633e9454c11e66d.mjs\" && [ -f \"$file\" ] && [ ! -L \"$file\" ] && hash=$(command -p sha256sum <\"$file\" 2>/dev/null || command -p shasum -a 256 <\"$file\") && [ \"$hash\" = \"1633e9454c11e66da9c7f605779af984aed769b0f1e6828e2685a6f6684fa571  -\" ] && exec node \"$file\""
+          "file=\"${HOME:?}/.sprintkit/launcher-0ac0620e26da0e8f.mjs\" && [ -f \"$file\" ] && [ ! -L \"$file\" ] && hash=$(command -p sha256sum <\"$file\" 2>/dev/null || command -p shasum -a 256 <\"$file\") && [ \"$hash\" = \"0ac0620e26da0e8fc33ff1d7636741182606e9f335c5329ef93f15b2ed92ceab  -\" ] && exec node \"$file\""
         ]
       }
     ]

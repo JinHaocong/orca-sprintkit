@@ -75,11 +75,11 @@ export class McpService {
     this.timer.unref?.()
     await this.check()
   }
-  async status() {
+  async status(refresh = false) {
     await this.check()
     const active = this.wanted && !this.stopped
     const ready = active && !this.issue && (await this.bridge.healthy().catch(() => false))
-    const result = await this.monitor.status(active, ready, this.issue)
+    const result = await this.monitor.status(active, ready, this.issue, refresh)
     if (!this.wanted || this.stopped) return { ...result, enabled: false, ready: false, clients: [] }
     return result
   }

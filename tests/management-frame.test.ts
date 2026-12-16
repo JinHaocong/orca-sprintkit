@@ -26,6 +26,7 @@ function rig(fresh = false) {
     if (args[0] === 'bot' && args[1] === 'list') return { bots: [] }
     throw Error('未授权的调用')
   })
+  const mcpStatus = { registered: false, enabled: false, ready: false }
   const core = new Core(
     {
       get: async (k) => structuredClone(mem.get(k)),
@@ -46,6 +47,8 @@ function rig(fresh = false) {
   const host = runtime(() => {}, {
     request: (cmd) => {
       commands.push(cmd)
+      if (cmd.op === 'mcpStatus')
+        return core.repo.load().then((state) => ({ state, data: { ...mcpStatus } }))
       return core.request(cmd)
     },
     onChanged: (fn) => {
@@ -87,7 +90,7 @@ function rig(fresh = false) {
     assert.ok(b.onPress)
     await b.onPress()
   }
-  return { ui, host, panel, wizardUi, find, all, press, commands, routes, external, core, listeners }
+  return { ui, host, panel, wizardUi, find, all, press, commands, routes, external, core, listeners, mcpStatus }
 }
 test('工作台管理页来自原 TSX，保留进度、项目、迭代、授权、模板、恢复和首次向导，不从文档加载脚本', async () => {
   const x = rig()
@@ -113,6 +116,23 @@ test('工作台管理页来自原 TSX，保留进度、项目、迭代、授权�
   assert.deepEqual(x.routes, ['看板'])
   assert.deepEqual(x.external, [])
   assert.equal(x.commands.length, 0)
+})
+test('迭代总管会话读取检查可刷新，保留待用的会话 ID，且不会提交工作区操作', async () => {
+  const x = rig()
+  const before = await x.core.repo.load()
+  x.ui.jump('迭代管理')
+  x.find('Collapsible', '会话读取检查')
+  const sessionField = '已有 Orca 会话 ID（可选）'
+  x.find('Input', sessionField).onChange!('orca_session_id:existing-manager')
+  await x.press('检查读取条件')
+  assert.ok(x.all().some((n) => caption(n) === 'Orca MCP 服务 · 未注册'))
+  x.mcpStatus.registered = true
+  await x.press('重新检查读取条件')
+  assert.ok(x.all().some((n) => caption(n) === 'Orca MCP 服务 · 已注册'))
+  assert.ok(x.all().some((n) => caption(n) === '本机 MCP 桥接 · 已关闭'))
+  assert.equal(x.find('Input', sessionField).value, 'orca_session_id:existing-manager')
+  assert.deepEqual(x.commands.map((cmd) => cmd.op), ['mcpStatus', 'mcpStatus'])
+  assert.deepEqual(await x.core.repo.load(), before)
 })
 test('管理与验收 · 默认依赖不能替旧基线背书，确认前后都明确告知只归档', async () => {
   const x = rig()

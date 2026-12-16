@@ -51,6 +51,11 @@ const version = 'R12',
 const bot = { name: '演练管家', id: 'local-bot', specialty: '仅核实版本入口' }
 const which = (args: string[], key: string) => args[args.indexOf(key) + 1]
 const session = (id: string) => 'orca_session_id:' + id
+
+function assignmentPage(items: Args[]) {
+  return { source: 'board', snapshot: false, pages: [{ page: 1, totalPages: 1, items }] }
+}
+
 type Line = {
   phase: string
   caller: string
@@ -345,6 +350,141 @@ console.log(JSON.stringify({ok:true,result}))
     messages: () => records.filter((x) => x.message),
   }
 }
+
+test('迭代总管通过 MCP 核对六条需求、八项分工、资料和绑定', async (t) => {
+  const x = await sandbox(t)
+  const shared = [
+    { kind: 'galaxia', url: 'https://example.invalid/me' },
+    { kind: 'yuque', url: 'https://example.invalid/board' },
+    { kind: 'prd', url: 'https://example.invalid/iteration' },
+  ]
+  const items = [
+    ...tasks.pages[0].items,
+    { externalId: '05', requirementId: '04', title: '对账界面', owner: '丁', scope: 'frontend' },
+    { externalId: '06', title: '打印模板', owner: '甲', scope: 'frontend' },
+    { externalId: '07', title: '批量编辑', owner: '乙', scope: 'frontend' },
+    { externalId: '08', title: '生产单优化', owner: '丙', scope: 'frontend' },
+  ]
+  await x.apply('initialize', { ...x.base, links: shared, tasks: assignmentPage(items.slice(0, 6)) })
+  await x.apply('initialize', {
+    project: x.base.project,
+    version,
+    mode: 'record',
+    tasks: assignmentPage(items.slice(6)),
+  })
+  for (const id of ['REQ-1', 'REQ-2', 'REQ-3'])
+    await x.apply('references', {
+      ticket: id,
+      items: [{ kind: 'prd', name: id + ' 原型', url: 'https://example.invalid/spec/' + id }],
+    })
+  const row = x.state().ledger.tickets.find((row) => row.id === 'REQ-1')!
+  await x.apply('accept', {
+    ticket: row.id,
+    id: 'PC-MOCK',
+    owner: row.owner,
+    result: 'Mock',
+    baseline: 'PC-001',
+    environment: 'PC Mock',
+    expected: '打开商品预览',
+    actual: '模拟响应打开预览',
+    evidence: '专项测试记录',
+    versions: Object.fromEntries(
+      Object.entries(row.inputs).filter(([key]) => key !== 'galaxia' && key !== 'yuque'),
+    ),
+  })
+  await x.apply('initialize', {
+    project: x.base.project,
+    version: 'R13',
+    mode: 'record',
+    tasks: assignmentPage([{ externalId: '90', title: '其他版本需求', owner: '戊', scope: 'frontend' }]),
+  })
+  await x.apply('authorizeRoles', { iteration: x.base.iteration, enabled: true })
+  await x.apply('bridge', { enabled: true })
+  const before = x.state()
+  const oldChats = x.chats.length
+  const oldMessages = x.messages().length
+  const summary = await x.mcp('chat0', { op: 'context' })
+  assert.equal(summary.data.role, '迭代总管')
+  assert.equal(summary.data.version, version)
+  assert.equal(summary.data.count, 6)
+
+  const read = (section: string, args: Args = {}) =>
+    x.mcp('chat0', { op: 'context', revision: summary.revision, args: { section, ...args } })
+  const rows = (await read('assignments')).data
+  assert.deepEqual(
+    rows.map((r: Args) => [r.ticket, r.managerBound]),
+    [
+      ['REQ-1', true],
+      ['REQ-2', true],
+      ['REQ-3', true],
+      ['REQ-4', true],
+      ['REQ-5', false],
+      ['REQ-6', false],
+    ],
+  )
+  assert.equal(rows[0].managerSession, session('chat1'))
+  assert.equal(rows[4].managerSession, undefined)
+  assert.equal(rows[0].scope, '全栈')
+  assert.equal(rows[0].progress, '进行中')
+  assert.equal(rows[4].progress, '未开始')
+  const work = []
+  for (const { ticket } of rows) work.push(...(await read('work', { ticket })).data)
+  assert.equal(work.length, 8)
+  assert.deepEqual(work[0], {
+    externalId: '0009007199254740993142',
+    title: '预览页面',
+    owner: '甲',
+    scope: '仅前端',
+    description: '仅查看已获准的商品',
+  })
+  assert.equal((await read('summary', { ticket })).data.managerBound, true)
+  assert.equal((await read('summary', { ticket })).data.actions, undefined)
+  assert.equal((await read('criteria', { ticket })).data[0].result, 'Mock')
+  assert.ok((await read('stages', { ticket })).data.some((s: Args) => s.stage === 'frontend'))
+  const versionLinks = (await read('materials')).data
+  const ticketLinks = []
+  for (const { ticket } of rows) ticketLinks.push(...(await read('materials', { ticket })).data)
+  assert.equal(versionLinks.length, 3)
+  assert.equal(ticketLinks.length, 3)
+  assert.ok([...versionLinks, ...ticketLinks].every((link) => link.url === undefined))
+  assert.equal((await read('materials', { index: 0 })).data.url, shared[0].url)
+  assert.equal((await read('materials', { ticket, index: 0 })).data.url, 'https://example.invalid/spec/REQ-1')
+  assert.match((await read('materials', { ticket: 'REQ-6', index: 0 })).error, /资料.*范围/)
+
+  const other = before.ledger.tickets.find((row) => row.externalId === '90')!
+  assert.match((await read('summary', { ticket: other.id })).error, /不属于当前迭代/)
+  assert.match((await read('work', { ticket, iteration: other.iteration })).error, /不匹配/)
+  assert.match((await read('work', { ticket, project: 'elsewhere' })).error, /不匹配/)
+  assert.match(
+    (
+      await x.mcp('chat0', {
+        op: 'context',
+        revision: summary.revision - 1,
+        args: { section: 'work', ticket },
+      })
+    ).error,
+    /修订/,
+  )
+  assert.match((await x.mcp('chat0', { op: 'accept', args: { ticket } })).error, /已绑定角色/)
+  assert.match((await x.mcp('chat0', { op: 'act', args: { ticket, ref: '00000001' } })).error, /不匹配/)
+  assert.match(
+    (
+      await x.mcp('chat1', {
+        op: 'context',
+        revision: summary.revision,
+        args: { section: 'work', ticket: 'REQ-2' },
+      })
+    ).error,
+    /不匹配/,
+  )
+  assert.deepEqual(x.state(), before)
+  assert.equal(x.chats.length, oldChats)
+  assert.equal(x.messages().length, oldMessages)
+  assert.equal(x.steps().length, 0)
+  assert.equal(before.assignments.length, 0)
+  await x.apply('authorizeRoles', { iteration: x.base.iteration, enabled: false })
+  assert.match((await read('work', { ticket })).error, /未授权|过期/)
+})
 
 test('RC7 R12 向导 → 管家 → 迭代总管 → 三个需求总管 → 本人派工，MCP 关闭与开启、增量及重启', async (t) => {
   const x = await sandbox(t)

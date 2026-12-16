@@ -137,9 +137,12 @@ export function ticketProgress(s: Snapshot, t: Ticket) {
   if (pending || t.criteria.some((c) => c.review)) return result('进行中', '待复验', route || '复核验收依据')
   const launched = s.assignments.some((j) => j.ticket === t.id) || rows.some((x) => x.manual)
   const lane = launched || conclusion === '进行中' ? '进行中' : '未开始'
+  // 补录的验证可能只覆盖部分交付范围，须核对对应的执行阶段。
+  if (!launched && todo && t.criteria.length)
+    return result(lane, '阶段进度待核对', '核对已完成阶段与剩余工作')
   const missing = rows.find((x) => !x.waiting.length && x.missing.length)
   const name = todo?.stage.label || '待配置阶段'
-  let step = !rows.length
+  const step = !rows.length
     ? '待配置阶段'
     : !todo
       ? '待验收'
@@ -154,10 +157,9 @@ export function ticketProgress(s: Snapshot, t: Ticket) {
               : todo.stage.id === 'analysis'
                 ? '待分析'
                 : name
-  if (!launched && t.criteria.length) step = '待验收'
   const next = !rows.length
     ? '配置执行阶段'
-    : !todo || (!launched && t.criteria.length)
+    : !todo
       ? '核实验收条件与证据'
       : !m.manager
         ? '建立或绑定需求总管'

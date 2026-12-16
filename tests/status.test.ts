@@ -213,6 +213,23 @@ test('状态 · 后端失败不能被运行中的前端掩盖', () => {
   assert.match(card.step, /后端.*失败/)
   assert.match(facts.risks, /后端.*失败/)
 })
+test('状态 · 补录前端 Mock 或未测记录时仍须核对未登记的全栈阶段', () => {
+  const x = sample()
+  x.t.scope = 'fullstack'
+  for (const result of ['Mock', '未测'] as const) {
+    x.accept(result)
+    const { card, view, next } = x.read()
+    assert.equal(card.state, '进行中')
+    assert.equal(card.step, '阶段进度待核对')
+    assert.equal(next, '核对已完成阶段与剩余工作')
+    assert.equal(view.accepted, 0)
+  }
+
+  x.accept('Mock')
+  for (const id of ['analysis', 'risk', 'frontend']) x.job(id, 'done')
+  assert.equal(x.read().card.step, '后端实现')
+  assert.equal(x.read().view.accepted, 0)
+})
 test('状态 · 全部 Worker 完成、仅 Mock、有效验收、再次执行、执行失败、明确阻塞分别计算', () => {
   const x = sample()
   x.finish()
