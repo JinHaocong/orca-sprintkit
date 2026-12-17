@@ -1,5 +1,11 @@
 # 版本变更
 
+## 2.5.2
+
+[正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.5.2)
+
+- 选中需求卡片后，已完成的进度段保持原有状态色。进行中为蓝色，阻塞为橙色，已验收为绿色。当前阶段、未完成段和选中边框的样式保持不变。
+
 ## 2.5.1
 
 [正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.5.1) · [需求进度规则](docs/来源与报告.md#看板上的需求状态)

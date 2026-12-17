@@ -63,6 +63,13 @@ test('看板、侧栏和弹窗使用对应表面和文字，业务状态色集�
   assert.match(board, /var\(--orca-font-mono[,)]/)
 })
 
+test('需求卡片选中后，已完成的进度段仍使用对应的状态色', () => {
+  assert.match(board, /\.c1 \.dashes \.done\{background:var\(--blue\)/)
+  assert.match(board, /\.c2 \.dashes \.done\{background:var\(--orange\)/)
+  assert.match(board, /\.c3 \.dashes \.done\{background:var\(--ok\)/)
+  assert.doesNotMatch(board, /\.selected[^{}]*\.dashes \.done\b/)
+})
+
 test('阶段排序的列表、次按钮和保存操作各自使用配套前景色', () => {
   assert.match(sort, /li\s*\{[^}]*color:\s*var\(--orca-card-foreground[,)]/)
   assert.match(sort, /button\s*\{[^}]*color:\s*var\(--orca-secondary-foreground[,)]/)

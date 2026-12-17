@@ -4,19 +4,19 @@
 
 **Orca 桌面版 1.4.310 及以上 · 社区维护 · MIT**
 
-[正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.5.1) · [安装与升级](../docs/安装与升级.md) · [更新记录](../CHANGELOG.md) · [查看社区目录状态](https://orca.dev/plugins/jinhaocong/orca-sprintkit)
+[正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.5.2) · [安装与升级](../docs/安装与升级.md) · [更新记录](../CHANGELOG.md) · [查看社区目录状态](https://orca.dev/plugins/jinhaocong/orca-sprintkit)
 
 [第一次使用](#第一次使用) · [接入已有迭代](#接入已有迭代) · [可复制的提示词](../README.md#可复制的提示词)
 
-## 安装公开稳定版 v2.5.1
+## 安装公开稳定版 v2.5.2
 
-在 Orca「设置 → 插件 → 添加插件 → 从 Git URL 安装」填入 `https://github.com/JinHaocong/orca-sprintkit#v2.5.1`，或运行以下命令。
+在 Orca「设置 → 插件 → 添加插件 → 从 Git URL 安装」填入 `https://github.com/JinHaocong/orca-sprintkit#v2.5.2`，或运行以下命令。
 
 ```sh
-orca plugin install JinHaocong/orca-sprintkit@v2.5.1 --json
+orca plugin install JinHaocong/orca-sprintkit@v2.5.2 --json
 ```
 
-出现 `approval_required` 时，请核对 GitHub 来源、版本、本机代码权限及 MCP 启动声明，确认信任后再使用 Orca 本次给出的批准命令。社区目录独立更新，是否已收录 v2.5.1 以目录实际显示为准。
+出现 `approval_required` 时，请核对 GitHub 来源、版本、本机代码权限及 MCP 启动声明，确认信任后再使用 Orca 本次给出的批准命令。社区目录独立更新，是否已收录 v2.5.2 以目录实际显示为准。
 
 ## 需求状态与复验
 
@@ -77,7 +77,7 @@ orca plugin install JinHaocong/orca-sprintkit@v2.5.1 --json
 | [配置中心与阶段详情](../plugin/assets/center-r12.png) | 1419 × 922 PNG，2.1.0 组件、模拟宿主和虚构的商城数据 |
 | [全栈工作流](../plugin/assets/workflow.png) | 1989 × 1306 PNG，[编辑 Excalidraw 源图](../plugin/assets/workflow.excalidraw) |
 | [插件架构](../plugin/assets/architecture.png) | 1989 × 1149 PNG，[编辑 Excalidraw 源图](../plugin/assets/architecture.excalidraw) |
-| [RC1 概览图解](../plugin/assets/overview-guide-rc1.png) | 1280 × 800 PNG，RC1 原生组件、匿名示例商城和附加说明。2.5.1 的实际界面会有差异 |
+| [RC1 概览图解](../plugin/assets/overview-guide-rc1.png) | 1280 × 800 PNG，RC1 原生组件、匿名示例商城和附加说明。2.5.2 的实际界面会有差异 |
 
 SprintKit 采用 [MIT](../LICENSE)。Microsoft Corporation 的 [VS Code Codicons 0.0.43](https://www.npmjs.com/package/@vscode/codicons/v/0.0.43) 图标按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 单独许可。保留 30 个字形，转成 WOFF 并内嵌，见 [代码和来源](../plugin/src/board-icons.ts)。
 
@@ -86,7 +86,7 @@ SprintKit 采用 [MIT](../LICENSE)。Microsoft Corporation 的 [VS Code Codicons
 工作台的管理界面由原有 TSX 生成。在源码副本中安装开发依赖后，可用 `node scripts/management.mjs` 校验一致性。修改管理界面源文件后用 `node scripts/management.mjs --write` 同步。
 
 1. 使用干净源码目录，准备 Node.js 22.13 或更高版本、npm、Python 3、Git 与 Orca CLI。运行 `npm ci --ignore-scripts` 和 `npm run verify`。根清单供 GitHub 安装，`plugin/` 可独立作本地安装来源。两者引用同一份插件实现，无需前置编译。
-2. 正式版输出目录为 `dist/2.5.1/`。同目录 `SHA256SUMS` 校验 `SprintKit-2.5.1.zip` 与 `sprintkit-skill-2.5.1.zip`。完整包内另附逐文件校验和。`evidence/`、旧包、临时截图、日志和审批回执均留在本机。
+2. 正式版输出目录为 `dist/2.5.2/`。同目录 `SHA256SUMS` 校验 `SprintKit-2.5.2.zip` 与 `sprintkit-skill-2.5.2.zip`。完整包内另附逐文件校验和。`evidence/`、旧包、临时截图、日志和审批回执均留在本机。
 3. 提交后在干净仓库运行 `npm run catalog`，核对 `orca plugin release-entry . --json` 的提交和内容哈希。完整 ZIP 内有额外的逐文件校验清单，压缩包摘要、本地目录指纹与 Git 发布条目各有用途。
 4. 根据 [Orca 社区指南](https://orca.dev/plugins/add)，公开仓库需要 `orca-plugin` 主题和对应的稳定版本标签。收录取决于目录抓取和检查。远端标签、安装结果与市场状态须在发布后独立核验。
 

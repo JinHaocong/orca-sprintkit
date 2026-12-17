@@ -119,7 +119,7 @@ button.ci{line-height:1}
 .stepsNum{font-size:12px;font-variant-numeric:tabular-nums}
 .dashes{display:flex;height:4px;gap:4px;flex-shrink:0}
 .dashes b{flex:1;background:var(--track);border-radius:2px}
-.c1 .dashes .done{background:var(--blue)}.c1.selected .dashes .done{background:var(--primary)}
+.c1 .dashes .done{background:var(--blue)}
 .c2 .dashes .done{background:var(--orange)}
 .c3 .dashes .done{background:var(--ok)}
 .issue .dashes .now{background:color-mix(in srgb,var(--primary) 50%,var(--track))}
