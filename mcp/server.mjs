@@ -104,7 +104,7 @@ export async function rpc(message, send = call) {
           ? params.protocolVersion
           : '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'sprintkit', version: '2.5.0' },
+        serverInfo: { name: 'sprintkit', version: '2.5.1' },
       },
     }
   if (method === 'ping') return { ...reply, result: {} }

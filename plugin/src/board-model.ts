@@ -1,4 +1,4 @@
-import { ticketProgress, stageStatus } from './activity.ts'
+import { ticketProgress, stageStatus, completedForProgress } from './activity.ts'
 import { allLinks, isAssignment } from './links.ts'
 import { ensure, scopes } from './settings.ts'
 import { find, context, type Snapshot, type Iteration } from './state.ts'
@@ -28,10 +28,10 @@ function cards(s: Snapshot, i: Iteration, selected?: Selection) {
       const progressView = ticketProgress(s, t)
       const { state, rows } = progressView
       const stages = rows.map((row) => {
-        const { stage, last, missing, waiting, completed, manual, pending, calibration, calibrationStale } = row
+        const { stage, last, missing, waiting, manual, pending, calibration, calibrationStale } = row
         const { id, label, agent, model, effort, keep, auto, start } = stage
         const receipt = pending || last?.unverifiedSince ? 'unknown' : last?.receipt.state || ''
-        const done = !pending && completed
+        const done = completedForProgress(row)
         const detail = stageStatus(s, t, row)
         return {
           id,

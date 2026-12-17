@@ -19,6 +19,10 @@ function eventName(e: Snapshot['events'][number], tickets: Ticket[]) {
   const t = tickets.find((x) => x.id === e.target)
   return (t ? label(t) + ' ' : '') + eventLabel(e.op)
 }
+/** 历史完成可计入进度，调度仍使用 pipeline 的依赖判定。 */
+export function completedForProgress(row: ReturnType<typeof pipeline>[number]) {
+  return row.completed || row.calibration?.state === '已核实完成'
+}
 /** 每个入口共用同一阶段描述，未确认状态不展示为运行中。 */
 export function stageStatus(s: Snapshot, t: Ticket, row: ReturnType<typeof pipeline>[number]) {
   const pending = s.pending.find((r) => r.job?.ticket === t.id && r.job.stage.id === row.stage.id)
@@ -208,7 +212,7 @@ export function ticketFacts(s: Snapshot, t: Ticket, view = ticketProgress(s, t))
     progress:
       view.state +
       ' · ' +
-      stages.filter((x) => x.completed).length +
+      stages.filter(completedForProgress).length +
       '/' +
       stages.length +
       ' 阶段 · ' +

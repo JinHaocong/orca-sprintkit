@@ -2,9 +2,9 @@
 
 从管家对话新建或接入迭代。在看板跟踪需求，在右栏查看资料、阶段和验收。
 
-**v2.5.0 · Orca 桌面版 1.4.310+ · [MIT](LICENSE)**
+**v2.5.1 · Orca 桌面版 1.4.310+ · [MIT](LICENSE)**
 
-[下载正式版](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.5.0) · [社区市场](https://orca.dev/plugins/jinhaocong/orca-sprintkit) · [更新记录](CHANGELOG.md)
+[下载正式版](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.5.1) · [社区市场](https://orca.dev/plugins/jinhaocong/orca-sprintkit) · [更新记录](CHANGELOG.md)
 
 [第一次使用](#第一次使用) · [接入已有迭代](#接入已有迭代) · [日常指令](#用斜杠指令协作) · [排查](#总管读不到数据时)
 
@@ -14,7 +14,7 @@
 
 ## 安装
 
-在 Orca「设置 → 插件」搜索 **SprintKit · 迭代协作**，核对发布者 `JinHaocong`。社区市场还在同步时，可在「添加插件 → 从 Git URL 安装」填写 `https://github.com/JinHaocong/orca-sprintkit#v2.5.0`。已有安装请沿原来源升级。[安装、权限、升级与回退](docs/安装与升级.md)
+在 Orca「设置 → 插件」搜索 **SprintKit · 迭代协作**，核对发布者 `JinHaocong`。社区市场还在同步时，可在「添加插件 → 从 Git URL 安装」填写 `https://github.com/JinHaocong/orca-sprintkit#v2.5.1`。已有安装请沿原来源升级。[安装、权限、升级与回退](docs/安装与升级.md)
 
 ## 第一次使用
 
@@ -86,6 +86,6 @@
 
 [工作流与配置中心](docs/安装与升级.md#配置中心) · [多仓工作流](docs/工作流检测.md) · [协作 SOP](SOP.md) · [Excalidraw 流程图](plugin/assets/workflow.excalidraw) · [插件架构图](plugin/assets/architecture.png)
 
-[完整发行包](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.5.0/SprintKit-2.5.0.zip) · [独立 Skill 包](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.5.0/sprintkit-skill-2.5.0.zip) · [校验和](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.5.0/SHA256SUMS)
+[完整发行包](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.5.1/SprintKit-2.5.1.zip) · [独立 Skill 包](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.5.1/sprintkit-skill-2.5.1.zip) · [校验和](https://github.com/JinHaocong/orca-sprintkit/releases/download/v2.5.1/SHA256SUMS)
 
 SprintKit 使用 [MIT](LICENSE)。内嵌的 [VS Code Codicons](https://www.npmjs.com/package/@vscode/codicons/v/0.0.43) 图标采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可，见[字形来源](plugin/src/board-icons.ts)。

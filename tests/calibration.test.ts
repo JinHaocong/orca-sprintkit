@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { stageStatus, ticketProgress } from '../plugin/src/activity.ts'
+import { stageStatus, ticketFacts, ticketProgress } from '../plugin/src/activity.ts'
+import { boardView } from '../plugin/src/board-model.ts'
 import { deliver } from '../plugin/src/delivery.ts'
 import { fixture } from '../plugin/src/fixture.ts'
 import { calibrateStage } from '../plugin/src/scheduler.ts'
@@ -56,7 +57,7 @@ test('未开需求总管也可校准，进行中仅展示，核实完成依当�
 
 test('原生阶段回执覆盖历史显示，已有执行与不同归属拒绝再校准', () => {
   const { s, t, request, record, view } = sample()
-  record('frontend', '进行中')
+  record('frontend', '已核实完成')
   const job = structuredClone(s.assignments[2])
   job.ticket = t.id
   s.assignments.push(job)
@@ -68,6 +69,10 @@ test('原生阶段回执覆盖历史显示，已有执行与不同归属拒绝�
     job.receipt.state = state
     assert.equal(view('frontend').calibration, undefined)
     assert.equal(stageStatus(s, t, view('frontend')), detail)
+    const card = boardView(s, s.iterations[0]).tickets.find((card) => card.id === t.id)!
+    assert.equal(card.stages.find((stage) => stage.id === 'frontend')?.done, false)
+    assert.equal(card.done, 0)
+    assert.match(ticketFacts(s, t).progress, / · 0\/6 阶段/)
   }
   assert.throws(() => record('frontend', '已核实完成'), /原入口/)
   assert.throws(() => record('risk', '已核实完成'), /下游/)
@@ -75,6 +80,42 @@ test('原生阶段回执覆盖历史显示，已有执行与不同归属拒绝�
     () => calibrateStage(s, { ...request('analysis', '已核实完成'), iteration: 'another' }, '原会话'),
     /不匹配/,
   )
+})
+
+test('阶段进度显示已核实的历史完成，前置阻塞和正式验收独立判断', () => {
+  for (const [scope, next, downstream, total] of [
+    ['fullstack', 'backend', 'joint', 6],
+    ['frontend', 'verify', 'verify', 4],
+  ] as const) {
+    const { s, t, record, view } = sample()
+    const i = s.iterations[0]
+    t.scope = scope
+    const accepted = boardView(s, i).accepted
+    record('frontend', '已核实完成')
+    record(next, '待核对')
+    const selected = { project: i.project, iteration: i.id, ticket: t.id, stage: 'frontend' }
+    const board = () => boardView(s, i, selected)
+    const card = () => board().tickets.find((card) => card.id === t.id)!
+
+    assert.equal(card().state, '进行中')
+    assert.equal(card().current, next)
+    assert.equal(card().done, 1)
+    assert.equal(card().stages.length, total)
+    assert.deepEqual(card().stages.filter((stage) => stage.done).map((stage) => stage.id), ['frontend'])
+    assert.equal(
+      card().stages.find((stage) => stage.id === 'frontend')?.detail,
+      '历史已核实完成 · 前置待核对',
+    )
+    assert.equal(view('frontend').completed, false)
+    assert.ok(view(downstream).waiting.includes('frontend'))
+    assert.match(ticketFacts(s, t).progress, new RegExp(` · 1/${total} 阶段`))
+    assert.equal(board().accepted, accepted)
+    assert.deepEqual(t.criteria, [])
+
+    t.inputs.contract = 'v2'
+    assert.equal(card().done, 0)
+    assert.match(ticketFacts(s, t).progress, new RegExp(` · 0/${total} 阶段`))
+  }
 })
 
 test('存量迭代可区分前后端与交付验证，模拟、模板交付和校准均无正式验收或派工', () => {

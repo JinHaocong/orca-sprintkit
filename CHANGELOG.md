@@ -1,5 +1,11 @@
 # 版本变更
 
+## 2.5.1
+
+[正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.5.1) · [需求进度规则](docs/来源与报告.md#看板上的需求状态)
+
+- 看板和需求报告会计入仍有效的「历史已核实完成」阶段。前置阶段缺少记录时，详情保留「前置待核对」，下游继续按原依赖判定，正式验收仍需有效验收证据。
+
 ## 2.5.0
 
 [正式版与下载](https://github.com/JinHaocong/orca-sprintkit/releases/tag/v2.5.0) · [首次使用](README.md#第一次使用)
